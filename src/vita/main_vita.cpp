@@ -1,5 +1,6 @@
 // Trash TV para PS Vita: arranque, mandos, tactil y bloqueo a 60 FPS.
 #include <malloc.h>
+#include <psp2/audioout.h>
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
 #include <psp2/io/dirent.h>
@@ -13,12 +14,14 @@
 #include <vitaGL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
+#include "audio/sonido.h"
 #include "datos/paquete.h"
 #include "grafica/foto.h"
 #include "grafica/pinta.h"
@@ -58,7 +61,7 @@ static bool pruebas;  // solo el VPK de pruebas mira los archivos de prueba
 static std::string prueba(const char *n) { std::vector<uint8_t> b; if (!pruebas || !leeArchivo(std::string(BASE "/") + n, b)) return ""; return std::string(b.begin(), b.end()); }
 
 // ---- mandos ----
-struct Pulsa { int de, a, b; }; static std::vector<Pulsa> guion; static std::vector<int> fotos;  // archivo prueba.txt
+struct Pulsa { int de, a, b; }; static std::vector<Pulsa> guion; static std::vector<Pulsa> toques; static std::vector<int> fotos;  // archivo prueba.txt
 static int cuadro, volcar = -1;
 static void leeMando() {
     static const unsigned bot[][2] = {{SCE_CTRL_UP, 1}, {SCE_CTRL_DOWN, 2}, {SCE_CTRL_LEFT, 4}, {SCE_CTRL_RIGHT, 8}, {SCE_CTRL_START, 0x10}, {SCE_CTRL_SELECT, 0x20},
@@ -74,27 +77,52 @@ static void leeMando() {
     if (b & 0x200 && b & 15) { x = (b & 8 ? 1.f : 0.f) - (b & 4 ? 1.f : 0.f); y = (b & 1 ? 1.f : 0.f) - (b & 2 ? 1.f : 0.f); }
     Mando &m = mandos[0]; m.botones = b; m.ejes[0] = x; m.ejes[1] = y;
     // Tactil: los margenes negros a los lados de la imagen son ocho botones, uno por arma (cuatro a cada lado).
-    static bool antes = false; SceTouchData t; memset(&t, 0, sizeof t); const bool hay = sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) > 0 && t.reportNum > 0;
+    static bool antes = false; SceTouchData t; memset(&t, 0, sizeof t); bool hay = sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) > 0 && t.reportNum > 0;
+    for (auto &p : toques) if (cuadro >= p.de && cuadro < p.de + 5) { hay = true; t.report[0].x = (SceInt16)(p.a * 2); t.report[0].y = (SceInt16)(p.b * 2); }
     if (hay && !antes) { const int tx = t.report[0].x / 2, f = std::clamp(t.report[0].y / 2 / 136, 0, 3); if (tx < 117) arma_tactil = f; else if (tx >= 960 - 117) arma_tactil = 4 + f; }
     antes = hay;
+}
+
+// ---- sonido: un hilo mezcla y otro, con menos prisa, lee de la tarjeta; los dos en el segundo nucleo ----
+constexpr int kTanda = 512;
+static std::atomic<uint32_t> usMezcla{0}, usPeor{0}, tandas{0}; static std::atomic<int> pico{0}, vivo{0};
+static int hiloMezcla(SceSize, void *) {
+    static int16_t b[2][kTanda * 2] __attribute__((aligned(64))); const int p = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, kTanda, kSalida, SCE_AUDIO_OUT_MODE_STEREO);
+    if (p < 0) { anota("ERROR: no se abre la salida de sonido (%x)", p); return 0; }
+    for (int i = 0;; i ^= 1) {
+        const SceUInt64 a = sceKernelGetProcessTimeWide(); mezcla(b[i], kTanda); const uint32_t t = (uint32_t)(sceKernelGetProcessTimeWide() - a);
+        usMezcla += t; tandas++; if (t > usPeor) usPeor = t;
+        int m = 0; for (int k = 0; k < kTanda * 2; k += 7) m = std::max(m, std::abs((int)b[i][k])); if (m > pico) pico = m;
+        sceAudioOutOutput(p, b[i]); vivo = 1;
+    }
+}
+static int hiloLee(SceSize, void *) { for (;;) if (!sonidoCarga()) sceKernelDelayThread(10000); }
+static void sonidoArranca() {
+    if (!sonidoAbre()) return;
+    const SceUID m = sceKernelCreateThread("mezcla", hiloMezcla, 0x40, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr), l = sceKernelCreateThread("lee_sonido", hiloLee, 0xa0, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
+    if (m < 0 || l < 0) { anota("ERROR: hilos de sonido (%x %x)", m, l); return; }
+    sceKernelStartThread(l, 0, nullptr); sceKernelStartThread(m, 0, nullptr);
 }
 
 // ---- cuadro ----
 static SceUInt64 ini, t0, t1, sLog, sPin, sEnt, mLog, mPin; static int n, perdidos, ultimo;
 static SceUInt64 ya() { return sceKernelGetProcessTimeWide(); }
-int32_t plataformaMilis() { return (int32_t)(ya() / 1000); }
+static int azarFijo = -1;  // "azar N" en prueba.txt: partida repetible, como --azar en PC
+int32_t plataformaMilis() { return azarFijo >= 0 ? azarFijo + cuadro * 16 : (int32_t)(ya() / 1000); }
 static void anotaRecursos() {
     static SceUInt64 antes[4], t; SceKernelSystemInfo s; memset(&s, 0, sizeof s); s.size = sizeof s; const SceUInt64 h = ya(); float c[4] = {-1, -1, -1, -1};
     if (sceKernelGetSystemInfo(&s) >= 0) for (int i = 0; i < 4; i++) { SceUInt64 q = *(SceUInt64 *)&s.cpuInfo[i].idleClock; if (t) c[i] = 100.f - 100.f * (q - antes[i]) / (h - t); antes[i] = q; }
     t = h; SceKernelFreeMemorySizeInfo m; memset(&m, 0, sizeof m); m.size = sizeof m; sceKernelGetFreeMemorySize(&m); struct mallinfo a = mallinfo();
-    anota("recursos: nucleos %.0f/%.0f/%.0f/%.0f %%, monton %.1f MiB, libre RAM %.1f VRAM %.1f MiB, vgl libre VRAM %.1f RAM %.1f MiB, imagenes %.1f MiB, objetos %.1f MiB en %u, %d limpiezas | relojes %d/%d MHz | sonido: aun sin hacer",
+    anota("recursos: nucleos %.0f/%.0f/%.0f/%.0f %%, monton %.1f MiB, libre RAM %.1f VRAM %.1f MiB, vgl libre VRAM %.1f RAM %.1f MiB, imagenes %.1f MiB, objetos %.1f MiB en %u, %d limpiezas | relojes %d/%d MHz",
           c[0], c[1], c[2], c[3], mib(a.uordblks), mib(m.size_user), mib(m.size_cdram), mib(vglMemFree(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_RAM)), pintaBytes(), mib(memoria.bytes), (unsigned)memoria.objetos, memoria.limpiezas, scePowerGetArmClockFrequency(), scePowerGetGpuClockFrequency());
+    const EstadoSonido e = sonidoEstado(); const uint32_t k = tandas.exchange(0), us = usMezcla.exchange(0), peor = usPeor.exchange(0);
+    anota("sonido: %.3f ms por cuadro (peor tanda %.2f), %d voces, %d mezcladas, %d musicas, %d tarde, nivel %d, efectos %.1f MiB%s", k ? us / 1000.0 / k * (kSalida / 60.0) / kTanda : 0.0, peor / 1000.0, e.voces, e.mezcladas, e.flujos, e.tarde, pico.exchange(0), mib(e.octetos), e.listo ? "" : " (cargando)");
 }
 int plataformaEmpieza() { cuadro++; leeMando(); t0 = ya(); if (!ini) { ini = t0; ultimo = sceDisplayGetVcount(); } return 1; }  // un paso por cuadro: 60 exactos
 void plataformaMitad() { t1 = ya(); pintaVuelca(cuadro == volcar ? BASE "/fotos" : ""); }
 void plataformaAcaba() {
     const SceUInt64 t2 = ya(), l = t1 - t0, p = t2 - t1; sLog += l; sPin += p; mLog = std::max(mLog, l); mPin = std::max(mPin, p);
-    if (std::find(fotos.begin(), fotos.end(), cuadro) != fotos.end()) { std::vector<uint8_t> f; pintaFoto(f); char r[80]; snprintf(r, sizeof r, BASE "/fotos/f%05d.png", cuadro); if (!guardaPng(r, f.data(), 960, 544)) anota("no se pudo guardar %s", r); }
+    if (std::find(fotos.begin(), fotos.end(), cuadro) != fotos.end()) { anota("donde %d: %s", cuadro, donde_juego().c_str()); std::vector<uint8_t> f; pintaFoto(f); char r[80]; snprintf(r, sizeof r, BASE "/fotos/f%05d.png", cuadro); if (!guardaPng(r, f.data(), 960, 544)) anota("no se pudo guardar %s", r); }
     const SceUInt64 e = ya(); vglSwapBuffers(GL_FALSE); if (sceDisplayGetVcount() == ultimo) sceDisplayWaitVblankStart(); sEnt += ya() - e;
     const int v = sceDisplayGetVcount(); if (v - ultimo > 1) perdidos += v - ultimo - 1;
     ultimo = v; n++;
@@ -110,13 +138,15 @@ static void excepcion(Obj *o) {
     std::string m; if (asignable(o->k, &K_System_Exception)) m = texto_de(((O_System_Exception *)o)->f_mensaje);
     anota("excepcion en el cuadro %d: %s %s", cuadro, o->k->nombre, m.c_str());
 }
-static void leePrueba() {  // prueba.txt: "nivel N", "fotos a b c", o "cuadro botones(hex) duracion"
+static void leePrueba() {  // prueba.txt: "nivel N", "azar N", "fotos a b c", o "cuadro botones(hex) duracion"
     std::string s = prueba("prueba.txt"); size_t p = 0;
     while (p < s.size()) {
         size_t q = s.find('\n', p); if (q == std::string::npos) q = s.size();
-        std::string l = s.substr(p, q - p); p = q + 1; int a, d; unsigned b;
+        std::string l = s.substr(p, q - p); p = q + 1; int a, d, e; unsigned b;
         if (sscanf(l.c_str(), "nivel %d", &a) == 1) nivel_prueba = a;
+        else if (sscanf(l.c_str(), "toque %d %d %d", &a, &d, &e) == 3) toques.push_back({a, d, e});  // cuadro, x, y (de la pantalla)
         else if (sscanf(l.c_str(), "volcar %d", &a) == 1) volcar = a;
+        else if (sscanf(l.c_str(), "azar %d", &a) == 1) azarFijo = a;
         else if (l.rfind("fotos ", 0) == 0) { const char *c = l.c_str() + 6; char *f; for (;;) { long x = strtol(c, &f, 10); if (f == c) break; fotos.push_back((int)x); c = f; } }
         else if (sscanf(l.c_str(), "%d %x %d", &a, &b, &d) == 3) guion.push_back({a, a + d, (int)b});
     }
@@ -154,7 +184,7 @@ int main() {
     anota("grafica lista: VRAM %.1f MiB, libre %.1f", mib(vglMemTotal(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_VRAM)));
     if (prueba("prueba.txt").find("banco") != std::string::npos) banco();
     if (!paqueteAbre(BASE "/datos.pak")) { anota("ERROR: falta " BASE "/datos.pak (lo crea el convertidor en el PC)"); sceKernelDelayThread(3000000); sceKernelExitProcess(0); }
-    alLanzar = excepcion; pintaInicia(960, 544);
+    sonidoCuenta = pruebas; sonidoArranca(); alLanzar = excepcion; pintaInicia(960, 544);
     anota("programa basico listo, %.0f ms desde el inicio", ya() / 1000.0);
     entrada_juego(nuevo_arr(&K_string_arr, 0));
     anota("fin en el cuadro %d", cuadro);

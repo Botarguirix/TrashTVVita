@@ -12,12 +12,13 @@
 #include "datos/paquete.h"
 #include "grafica/efectos.h"
 #include "grafica/foto.h"
+#include <unordered_map>
 #include "grafica/gl.h"
 #include "rt/plataforma.h"
 
 PintaCuenta pintaCuenta;
 struct Imagen { int w = 0, h = 0, pw = 0, ph = 0, m = -1, tipo = 0; float iw = 0, ih = 0;  // iw, ih: de medida del juego a parte de la imagen guardada
-    GLuint id = 0, marco = 0; bool viva = false, lienzo = false, conserva = false; std::string ruta; };
+    GLuint id = 0, marco = 0; bool viva = false, lienzo = false, conserva = false; std::string ruta; int veces = 1; std::vector<uint8_t> negro; };
 static std::vector<Imagen> imgs(1);
 static std::vector<int> libres;
 static int panA, panB, virA = 1024, virB = 768;  // pantalla real y la que cree tener el juego
@@ -153,13 +154,26 @@ static const uint8_t *lamina(const std::vector<uint8_t> &b, size_t &p, int &w, i
     }
     return o.data();
 }
+static std::unordered_map<std::string, int> cargadas;
+bool texNegro(int t, int n) {
+    const Imagen &i = imgs[t]; const int x = n % i.w, y = n / i.w;
+    if (i.negro.empty()) { uint32_t p; texLee(t, x, y, 1, 1, &p); return !(p & 255); }
+    const int a = std::min(i.pw - 1, (int)((x + .5f) * i.iw * i.pw)), b = std::min(i.ph - 1, (int)((y + .5f) * i.ih * i.ph)); const size_t j = (size_t)b * i.pw + a;
+    return i.negro[j >> 3] >> (j & 7) & 1;
+}
 int texCarga(const std::string &r) {
     std::vector<uint8_t> b; size_t p; int w, h; const uint8_t *d;
     if (paqueteHay()) {
+        // La misma imagen pedida por dos sitios (los dos mundos de un nivel) se guarda una vez.
+        auto ya = cargadas.find(r); if (ya != cargadas.end()) { imgs[ya->second].veces++; return ya->second; }
         CabImagen c; if (!leeDatos(r + ".xnb", b) || b.size() < sizeof c) { anota("AVISO: falta %s", r.c_str()); return 0; }
         memcpy(&c, b.data(), sizeof c); if (c.magia != kMagiaImagen || sizeof c + c.n > b.size()) { anota("AVISO: imagen rota: %s", r.c_str()); return 0; }
         int k = hueco(); Imagen &i = imgs[k]; i = Imagen(); i.w = c.w; i.h = c.h; i.pw = c.pw; i.ph = c.ph; i.tipo = c.tipo; i.viva = true; i.ruta = r;
-        i.iw = (float)c.a / ((float)c.w * c.pw); i.ih = (float)c.b / ((float)c.h * c.ph); crea(i, b.data() + sizeof c);
+        i.iw = (float)c.a / ((float)c.w * c.pw); i.ih = (float)c.b / ((float)c.h * c.ph); crea(i, b.data() + sizeof c); cargadas[r] = k;
+        if (strncasecmp(r.c_str(), "Content/videos/", 15) == 0) {
+            std::vector<uint32_t> px; deshace(i, b.data() + sizeof c, px); i.negro.assign((px.size() + 7) / 8, 0);
+            for (size_t j = 0; j < px.size(); j++) if (!(px[j] & 255)) i.negro[j >> 3] |= 1 << (j & 7);
+        }
         return k;
     }
     if (!xnb(r, b, p) || !(d = lamina(b, p, w, h))) return 0;
@@ -176,7 +190,8 @@ int texNueva(int w, int h, bool lz, bool conserva) {
 static void hazla(Imagen &i) { if (!i.id && i.pw > 0) crea(i, std::vector<uint8_t>((size_t)i.pw * i.ph * 4).data()); }
 void texSuelta(int t) {
     if (t <= 0 || !imgs[t].viva) return;
-    Imagen &i = imgs[t];
+    Imagen &i = imgs[t]; if (--i.veces > 0) return;
+    if (!i.ruta.empty()) { auto ya = cargadas.find(i.ruta); if (ya != cargadas.end() && ya->second == t) cargadas.erase(ya); }
     if (i.marco) marcosLibres.push_back(i.marco);
     if (i.id) { glDeleteTextures(1, &i.id); bytes -= pesa(i); }
     for (int &u : uniTex) if (u == t) u = 0;
@@ -316,14 +331,19 @@ void loteAcaba(int l, int mz, int muestra, int plantilla, int, int efecto) {
         pintaCuenta.efectos++;
         static double c[32][4]; memset(c, 0, sizeof c); e->d->calcula(e->p.data(), c);
         for (int i = 0; i < 32; i++) if (p.c[i] >= 0) { const float f[4] = {(float)c[i][0], (float)c[i][1], (float)c[i][2], (float)c[i][3]}; glUniform4fv(p.c[i], 1, f); }
-        for (int i = 1; i < 8; i++) if (e->d->muestras >> i & 1) ata(i, uniTex[i], uniMue[i]);
+        for (int i = 1; i < 8; i++) if (e->d->muestras >> i & 1) {
+            int m = uniMue[i]; for (int j = 1; j < 8; j++) if (e->d->muestras >> j & 1 && uniTex[j] == uniTex[i]) m |= uniMue[j] & 2;
+            ata(i, uniTex[i], m);
+        }
     }
     const int sc = mz & 15, dc = mz >> 4 & 15, fc = mz >> 8 & 15, sa = mz >> 12 & 15, da = mz >> 16 & 15, fa = mz >> 20 & 15;
     if (sc == 0 && dc == 1 && sa == 0 && da == 1 && !fc && !fa) glDisable(GL_BLEND);
     else { glEnable(GL_BLEND); glBlendFuncSeparate(factor(sc), factor(dc), factor(sa), factor(da)); glBlendEquationSeparate(cuenta(fc), cuenta(fa)); }
     const Vert *v = o.v.data();
     for (const Tanda &t : o.t) {
-        ata(0, t.tex, muestra);
+        // El modo va con la imagen: si la misma esta tambien en otra unidad que la repite (la nieve al cambiar de nivel), se repite en las dos.
+        int m0 = muestra; if (e) for (int i = 1; i < 8; i++) if (e->d->muestras >> i & 1 && uniTex[i] == t.tex) m0 |= uniMue[i] & 2;
+        ata(0, t.tex, m0);
         for (int n = t.n; n > 0;) {
             const int k = std::min(n, kMax);
             glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vert), &v->x); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vert), &v->u); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vert), &v->c);

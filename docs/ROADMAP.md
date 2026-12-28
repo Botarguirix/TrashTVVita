@@ -2,7 +2,7 @@
 
 ✅ visto en la Vita · 🖥️ solo en PC o Vita3K · ⬜ pendiente. Objetivo: 60 fps fijos a 500/222 MHz.
 
-**Estado (28-12-2026): el juego traducido arranca y se juega en Vita3K, todavía mudo. Sin probar en consola.**
+**Estado (28-12-2026): el juego traducido arranca y se juega en Vita3K con sonido, táctil y guardado. Sin probar en consola.**
 
 ## 0. Estudio
 - 🖥️ Copia comprobada y huellas anotadas · 🖥️ Motor, gráficos y sonido medidos · 🖥️ Informe ([VIABILIDAD.md](VIABILIDAD.md))
@@ -10,23 +10,23 @@
 
 ## 1. Base
 - 🖥️ Vita3K propio en `work/vita3k/`
-- 🖥️ Lector de imágenes, letras y niveles · ⬜ sonido
+- 🖥️ Lector de imágenes, letras, niveles y sonido
 - 🖥️ Traducción de la lógica y sustituto de XNA
 - 🖥️ Versión de PC para pruebas · ⬜ comparada con el original
-- 🖥️ Convertidor de datos (1,2 GB → 164 MB)
+- 🖥️ Convertidor de datos (1,2 GB → 265 MB)
 
 ## 2. Primera partida (Vita3K)
-- 🖥️ Menú y niveles 9, 10 y 22 · ⬜ logo de entrada y primer nivel completo
-- 🖥️ Mover, saltar, disparar, R (rueda) y L (arma anterior) · ⬜ coger objetos y táctil
+- 🖥️ Menú y niveles 9, 10 y 22 · primer nivel completo
+- 🖥️ Mover, saltar, disparar, R (rueda) y L (arma anterior) · 🖥️ coger objetos y táctil
 - 🖥️ Los 13 efectos traducidos; vistos solo algunos · ⬜ ver el resto · ⬜ pantalla partida
-- ⬜ Sonido y música
-- ⬜ Guardado y segundo arranque
+- 🖥️ Sonido y música
+- 🖥️ Guardado, opciones y segundo arranque
 - ⬜ **Prueba temprana en consola** de velocidad y memoria
 
 ## 3. Juego completo (Vita3K)
-- ⬜ Los 70 niveles recorridos uno a uno
+- 🖥️ Los 73 niveles abiertos uno a uno en PC · ⬜ completados (solo el primero)
 - ⬜ Todas las armas, enemigos, jefe y final
-- ⬜ Animaciones de tutorial
+- 🖥️ Animaciones de tutorial
 - ⬜ Partida completa de principio a fin
 
 ## 4. Consola
@@ -37,11 +37,14 @@
 ## 5. Acabado
 - ⬜ Pantalla de carga e inicial · ⬜ Menú MODS con fuentes · ⬜ LiveArea
 - ⬜ Convertidor, dos VPK y zip personal
+- ⬜ Herramienta de VPK personal y README al día (reglas 35 y 36 de VitaComun). El VPK lleva lógica traducida: **no se publica**; la release lleva solo la herramienta
 
 ## Decisiones pendientes
-- Cooperativo: si se incluye y cómo.
+- Cooperativo: si se incluye y cómo. Ojo: con mando, el original no asigna botón a «suicidarse» (solo se usa con dos jugadores).
 
 ## Cambios respecto al original
 - L cambia al arma anterior: con mando, el original no le daba botón.
 - Arma directa tocando los márgenes de la pantalla.
+- Sin opciones de pantalla ni de teclado; resolución fija. Los avisos nombran los botones de la Vita.
+- Panel trasero y giro, sin uso: no hay puntería que afinar y un toque sin querer cambiaría de arma.
 - Imágenes comprimidas y dibujadas a la altura de la Vita (544).

@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "convierte/sonido.h"
 #include "datos/paquete.h"
 
 namespace fs = std::filesystem;
@@ -139,18 +140,26 @@ int wmain(int n, wchar_t **v) {
     for (auto &e : fs::recursive_directory_iterator(juego / "Content")) if (e.is_regular_file()) {
         std::string r = fs::relative(e.path(), juego).generic_string(); for (char &c : r) c = (char)tolower((unsigned char)c);
         const std::string x = e.path().extension().string();
-        if (r.rfind("content/audio/", 0) == 0 || r.rfind("content/shaders/", 0) == 0 || x == ".wmv") continue;  // el sonido y los videos van aparte
+        if (x == ".xwb") continue;  // las ondas se convierten aparte
+        if ( r.rfind("content/shaders/", 0) == 0 || x == ".wmv") continue;  // los videos van aparte
         L.push_back({r, e.path()});
     }
-    std::sort(L.begin(), L.end());
+    std::sort(L.begin(), L.end()); L.push_back({"content/audio/sonidos.bin", {}});
     fs::path tmp = sal; tmp += ".nuevo";
     FILE *f = _wfopen(tmp.wstring().c_str(), L"wb"); if (!f) { puts("No se puede escribir el archivo de salida."); return 1; }
     std::vector<uint64_t> pos(L.size()); std::vector<uint32_t> tam(L.size()); uint64_t en = 32; Oct cero(32); fwrite(cero.data(), 1, 32, f);
     std::mutex m; std::atomic<size_t> sig{0}; std::atomic<bool> mal{false}; std::map<int, std::pair<int, uint64_t>> cuenta;
     auto faena = [&] {
         for (size_t i; !mal && (i = sig++) < L.size();) {
-            Oct x, o; int t = -1; if (!lee(L[i].second, x)) { mal = true; return; }
-            if (!imagen(L[i].first, x, o, t)) o.swap(x);
+            i = L.size() - 1 - i;  // el sonido, que es lo mas largo, primero
+            Oct x, o; int t = -1;
+            if (L[i].second.empty()) {
+                Oct sb, gs; std::string e; const fs::path a = juego / "Content" / "Audio";
+                if (!lee(a / "Wave Bank.xwb", x) || !lee(a / "Sound Bank.xsb", sb) || !lee(a / "LawriesXACT.xgs", gs)) e = "faltan archivos en Content/Audio"; else conviertesonido(x, sb, gs, o, e);
+                if (!e.empty()) { printf("ERROR en el sonido: %s\n", e.c_str()); mal = true; return; }
+                t = 9;
+            } else if (!lee(L[i].second, x)) { mal = true; return; }
+            else if (!imagen(L[i].first, x, o, t)) o.swap(x);
             std::lock_guard<std::mutex> g(m);
             pos[i] = en; tam[i] = (uint32_t)o.size(); o.resize((o.size() + 15) & ~(size_t)15); if (fwrite(o.data(), 1, o.size(), f) != o.size()) mal = true;
             en += o.size(); cuenta[t].first++; cuenta[t].second += o.size();
@@ -166,7 +175,7 @@ int wmain(int n, wchar_t **v) {
     if (mal) { puts("ERROR: no se pudo leer o escribir algun archivo."); fs::remove(tmp); return 1; }
     fs::rename(tmp, sal);
     static const char *const nom[] = {"tal cual", "color completo", "paleta", "comprimida", "comprimida con transparencia"};
-    for (auto &x : cuenta) printf("%-30s %5d archivos %7.1f MiB\n", nom[x.first + 1], x.second.first, x.second.second / 1048576.0);
+    for (auto &x : cuenta) printf("%-30s %5d archivos %7.1f MiB\n", x.first == 9 ? "sonido" : nom[x.first + 1], x.second.first, x.second.second / 1048576.0);
     printf("Listo: %.1f MiB\n", (en + ind.size()) / 1048576.0);
     return 0;
 }

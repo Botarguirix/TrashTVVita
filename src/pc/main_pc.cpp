@@ -1,7 +1,10 @@
 // Banco de pruebas en PC: el mismo juego traducido, con guion de pulsaciones y fotos.
-// Uso: trashtv_pc <carpeta del juego> <carpeta de partidas> [--cuadros N] [--foto a,b-c/paso carpeta] [--guion archivo] [--tam AxB] [--ver] [--azar N] [--nivel N] [--registro archivo]
+// Uso: trashtv_pc <carpeta del juego> <carpeta de partidas> [--cuadros N] [--foto a,b-c/paso carpeta] [--guion archivo] [--tam AxB] [--ver] [--azar N] [--nivel N] [--registro archivo] [--wav archivo]
 // Guion: lineas "cuadro botones duracion", con botones de mando (A B X Y ST SE L R AR AB IZ DE RT LT) unidos por +.
 #define SDL_MAIN_HANDLED
+#include <windows.h>
+#include <mmsystem.h>
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -11,6 +14,7 @@
 #include <set>
 #include <sstream>
 
+#include "audio/sonido.h"
 #include "datos/paquete.h"
 #include "grafica/foto.h"
 #include "grafica/gl.h"
@@ -36,7 +40,7 @@ struct Trozos { FILE *f; };
 Trozos *abreTrozos(const std::string &r) { FILE *f = fopen(r.c_str(), "rb"); return f ? new Trozos{f} : nullptr; }
 void cierraTrozos(Trozos *t) { fclose(t->f); delete t; }
 bool leeTrozo(Trozos *t, uint64_t p, void *d, size_t n) { return !_fseeki64(t->f, (long long)p, SEEK_SET) && fread(d, 1, n, t->f) == n; }
-static int azar = -1, cuadro, hasta = 1 << 30, A = 960, B = 544; static bool ver; static SDL_Window *ventana;
+static std::atomic<bool> mide{false}; static int azar = -1, cuadro, hasta = 1 << 30, A = 960, B = 544; static bool ver; static const char *perfil; static SDL_Window *ventana;
 static std::set<int> fotos; static std::string dirFotos;
 struct Pulsa { int de, a, b; }; static std::vector<Pulsa> guion;
 using Reloj = std::chrono::steady_clock;
@@ -47,7 +51,7 @@ int plataformaEmpieza() {
     cuadro++; if (cuadro > hasta) return -1;
     SDL_Event e; while (SDL_PollEvent(&e)) if (e.type == SDL_QUIT) return -1;
     int b = 0;
-    for (auto &p : guion) if (cuadro >= p.de && cuadro < p.a) b |= p.b;
+    for (auto &p : guion) if (p.b >> 24) { if (cuadro == p.de) arma_tactil = p.b >> 20 & 7; } else if (cuadro >= p.de && cuadro < p.a) b |= p.b;
     if (ver) {
         const Uint8 *k = SDL_GetKeyboardState(nullptr);
         static const int t[][2] = {{SDL_SCANCODE_UP, 1}, {SDL_SCANCODE_DOWN, 2}, {SDL_SCANCODE_LEFT, 4}, {SDL_SCANCODE_RIGHT, 8}, {SDL_SCANCODE_RETURN, 0x10}, {SDL_SCANCODE_BACKSPACE, 0x20},
@@ -55,19 +59,43 @@ int plataformaEmpieza() {
         for (auto &x : t) if (k[x[0]]) b |= x[1];
     }
     mandos[0].botones = b & 0xffff; mandos[0].ejes[5] = b & 0x400000 ? 1.f : 0.f; mandos[0].ejes[4] = b & 0x800000 ? 1.f : 0.f;
-    t0 = Reloj::now(); return 1;
+    t0 = Reloj::now(); mide = perfil; return 1;
 }
-static int volcar = -1;
-void plataformaMitad() { t1 = Reloj::now(); pintaVuelca(cuadro == volcar ? dirFotos : ""); }
+static int volcar = -1; static FILE *wav; static double msMezcla, maxMezcla;
+static void graba() {  // sin tarjeta de sonido: lo de cada cuadro, a un archivo
+    if (!wav) return;
+    int16_t b[735 * 2]; while (sonidoCarga()) {}
+    const auto a = Reloj::now(); mezcla(b, 735); const double m = ms(a, Reloj::now()); msMezcla += m; maxMezcla = std::max(maxMezcla, m); fwrite(b, 1, sizeof b, wav);
+}
+static void cierraWav() {
+    if (!wav) return;
+    const uint32_t n = (uint32_t)ftell(wav) - 44; uint32_t c[11] = {0x46464952, n + 36, 0x45564157, 0x20746d66, 16, 0x20001, kSalida, kSalida * 4, 0x100004, 0x61746164, n};
+    fseek(wav, 0, SEEK_SET); fwrite(c, 1, 44, wav); fclose(wav); wav = nullptr; anota("sonido: mezcla %.3f ms de media, %.3f como mucho", msMezcla / std::max(1, cuadro), maxMezcla);
+}
+void plataformaMitad() { mide = false; t1 = Reloj::now(); pintaVuelca(cuadro == volcar ? dirFotos : ""); }
 void plataformaAcaba() {
-    t2 = Reloj::now(); const double l = ms(t0, t1), p = ms(t1, t2); sLog += l; sPin += p; mLog = std::max(mLog, l); mPin = std::max(mPin, p); nCua++;
+    graba(); t2 = Reloj::now(); const double l = ms(t0, t1), p = ms(t1, t2); sLog += l; sPin += p; mLog = std::max(mLog, l); mPin = std::max(mPin, p); nCua++;
+    if (!guion.empty() && cuadro % 50 == 0) anota("donde %d: %s", cuadro, donde_juego().c_str());
     if (cuadro % 300 == 0) {
         anota("cuadro %d: logica %.2f ms (max %.1f), dibujo %.2f ms (max %.1f) | %d tandas, %d cuadros, %d lienzos, %d efectos | imagenes %.1f MiB | objetos %.1f MiB, %u, %d limpiezas", cuadro, sLog / nCua, mLog, sPin / nCua, mPin,
               pintaCuenta.tandas, pintaCuenta.cuadros, pintaCuenta.lienzos, pintaCuenta.efectos, pintaBytes(), memoria.bytes / 1048576.0, (unsigned)memoria.objetos, memoria.limpiezas);
+        if (wav) { const EstadoSonido x = sonidoEstado(); anota("sonido: %d voces, %d mezcladas, %d musicas, %d tarde", x.voces, x.mezcladas, x.flujos, x.tarde); }
         sLog = sPin = mLog = mPin = 0; nCua = 0;
     }
     if (fotos.count(cuadro)) { std::vector<uint8_t> f; pintaFoto(f); char n[300]; snprintf(n, sizeof n, "%s/f%05d.png", dirFotos.c_str(), cuadro); if (!guardaPng(n, f.data(), A, B)) anota("no se pudo guardar %s", n); }
     if (ver) SDL_GL_SwapWindow(ventana);
+}
+// ---- perfil: cada medio milisegundo se mira por donde va el juego ----
+static std::vector<uint64_t> muestras; static HANDLE principal;
+static DWORD WINAPI espia(void *) {
+    timeBeginPeriod(1);
+    for (;;) { Sleep(1); if (!mide || cuadro < 420) continue; CONTEXT c; c.ContextFlags = CONTEXT_CONTROL; SuspendThread(principal); if (GetThreadContext(principal, &c)) muestras.push_back(c.Rip); ResumeThread(principal); }
+}
+static LONG WINAPI caida(EXCEPTION_POINTERS *e) {  // de donde viene una caida: tools/perfil.py --pila <registro> <exe>
+    const uint64_t b = (uint64_t)GetModuleHandle(nullptr); anota("CAIDA %lx en %llx (dato %llx), cuadro %d", e->ExceptionRecord->ExceptionCode, (unsigned long long)(e->ContextRecord->Rip - b), (unsigned long long)e->ExceptionRecord->ExceptionInformation[1], cuadro);
+    std::string l = "pila"; const uint64_t *p = (const uint64_t *)e->ContextRecord->Rsp; char t[30]; int n = 0;
+    for (int i = 0; i < 1500 && n < 40; i++) if (p[i] > b && p[i] < b + (16u << 20)) { snprintf(t, sizeof t, " %llx", (unsigned long long)(p[i] - b)); l += t; n++; }
+    anota("%s", l.c_str()); _Exit(9);
 }
 static void excepcion(Obj *o) {
     static int n = 0; if (n++ >= 40) return;
@@ -78,10 +106,13 @@ static void excepcion(Obj *o) {
 int main(int n, char **v) {
     if (n < 3) { puts("trashtv_pc <carpeta del juego> <carpeta de partidas> [opciones]"); return 1; }
     rutaDatos = v[1]; rutaGuardar = v[2];
-    static const std::map<std::string, int> bot = {{"A", 0x1000}, {"B", 0x2000}, {"X", 0x4000}, {"Y", 0x8000}, {"ST", 0x10}, {"SE", 0x20}, {"L", 0x100}, {"R", 0x200}, {"AR", 1}, {"AB", 2}, {"IZ", 4}, {"DE", 8}, {"RT", 0x400000}, {"LT", 0x800000}};
+    static const std::map<std::string, int> bot = {{"A", 0x1000}, {"B", 0x2000}, {"X", 0x4000}, {"Y", 0x8000}, {"ST", 0x10}, {"SE", 0x20}, {"L", 0x100}, {"R", 0x200}, {"AR", 1}, {"AB", 2}, {"IZ", 4}, {"DE", 8}, {"RT", 0x400000}, {"LT", 0x800000},
+        {"T0", 0x1000000}, {"T1", 0x1100000}, {"T2", 0x1200000}, {"T3", 0x1300000}, {"T4", 0x1400000}, {"T5", 0x1500000}, {"T6", 0x1600000}, {"T7", 0x1700000}};  // T: tocar el margen de esa arma
     for (int i = 3; i < n; i++) {
         std::string o = v[i];
         if (o == "--ver") { ver = true; continue; }
+        if (o == "--humo-prueba") { humo_prueba = 1; continue; }
+        if (o == "--humo-original") { humo_rapido = false; continue; }
         if (i + 1 >= n) { printf("opcion a medias: %s\n", v[i]); return 1; }
         const char *a = v[++i];
         if (o == "--cuadros") hasta = atoi(a);
@@ -101,12 +132,14 @@ int main(int n, char **v) {
         } else if (o == "--tam") sscanf(a, "%dx%d", &A, &B);
         else if (o == "--azar") azar = atoi(a);
         else if (o == "--pak") { if (!paqueteAbre(a)) { printf("no se puede abrir %s\n", a); return 1; } }
+        else if (o == "--wav") { wav = fopen(a, "wb"); sonidoCuenta = true; if (wav) fseek(wav, 44, SEEK_SET); }
+        else if (o == "--perfil") { perfil = a; muestras.reserve(1 << 20); DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &principal, 0, FALSE, DUPLICATE_SAME_ACCESS); CreateThread(nullptr, 0, espia, nullptr, 0, nullptr); }
         else if (o == "--volcar") volcar = atoi(a);
         else if (o == "--nivel") nivel_prueba = atoi(a);
         else if (o == "--registro") registro = fopen(a, "w");
         else { printf("opcion rara: %s\n", o.c_str()); return 1; }
     }
-    SDL_SetMainReady();
+    SetUnhandledExceptionFilter(caida); SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO)) { printf("SDL: %s\n", SDL_GetError()); return 1; }
     ventana = SDL_CreateWindow("Trash TV (prueba)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, A, B, SDL_WINDOW_OPENGL | (ver ? 0 : SDL_WINDOW_HIDDEN));
     if (!ventana || !SDL_GL_CreateContext(ventana)) { printf("GL: %s\n", SDL_GetError()); return 1; }
@@ -117,5 +150,6 @@ int main(int n, char **v) {
     pintaInicia(A, B);
     entrada_juego(nuevo_arr(&K_string_arr, 0));
     anota("fin en el cuadro %d", cuadro);
-    fflush(nullptr); _Exit(0);
+    if (perfil) { mide = false; if (FILE *f = fopen(perfil, "w")) { fprintf(f, "%llx\n", (unsigned long long)GetModuleHandle(nullptr)); for (uint64_t m : muestras) fprintf(f, "%llx\n", (unsigned long long)m); fclose(f); } }
+    cierraWav(); fflush(nullptr); _Exit(0);
 }

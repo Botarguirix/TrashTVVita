@@ -131,5 +131,13 @@ template <class C, class A> inline C ovf_conv(A a) {
 }
 
 Obj *n_System_Object_MemberwiseClone(Obj *o);
+extern bool jugando;      // la pantalla de juego se ha dibujado en este cuadro
+int armas_juego(int *lleva);  // armas que tiene el jugador, un bit cada una; -1: no se esta jugando
+bool texNegro(int t, int i);   // si es negro el pixel i de un fotograma de Content/videos
+std::string donde_juego();   // pruebas: nivel, sitio del jugador y de la camara
+Obj *boton_vita(Obj *s);     // A, B, X, Y del mando original con su nombre en la Vita
 extern int arma_tactil;   // 0 a 7: arma tocada en la pantalla; -1: ninguna
 extern int nivel_prueba;  // pruebas: nivel en el que entrar
+extern bool humo_rapido;   // el humo del juego, calculado solo donde se ve (work/atajos/humo.cpp: reescribe codigo del juego y no se sube)
+void humo(Obj *densidad, Obj *corriente, Obj *paredes, float columna, float dt, float maximo, float freno, int anchoG, int altoG);
+extern int humo_prueba; void humo_echa(Obj *densidad, float columna);   // pruebas: humo a proposito

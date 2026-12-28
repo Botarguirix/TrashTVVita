@@ -574,6 +574,7 @@ class Traductor:
             G.append('alignas(8) const uint8_t D_%d[] = {%s};' % (i, ','.join(map(str, b))))
         lt, off = [], []
         for s in self.lit_l:
+            s = [ord(x) for x in {'RB1': 'R', 'Press A to edit': 'Press CROSS to edit'}.get(t, t)] if (t := ''.join(map(chr, s))) else []  # botones de la Vita
             off.append(len(lt))
             lt += [len(s) & 0xffff, len(s) >> 16] + list(s)
         G.append('extern const uint16_t lit_texto[]; extern const uint32_t lit_pos[]; extern const int lit_n, raices_n; extern const Raices raices[];\nconst uint16_t lit_texto[] = {%s};' % ','.join(map(str, lt or [0])))
@@ -1393,6 +1394,43 @@ def main():
     for k, v in tr.met.items():
         if k[1].tipo.completo == 'RobotGame.Level' and k[1].nombre == 'loadSelectedLevel':
             v[2] = v[2].replace('{', '{ if (nivel_prueba) { a1 = nivel_prueba; nivel_prueba = 0; }', 1)
+        elif k[1].tipo.completo == 'RobotGame.SpecialRenderAnimationBubble' and k[1].nombre == 'draw':
+            # Las teles que ensenan cada arma: el original relee el fotograma entero en cada cuadro solo para dar con un punto negro al azar.
+            c, n = v[2].replace('{', '{ Obj *foto = 0; int fotoN = 0;', 1), []
+            for de, a_ in ((r's1o = nuevo_arr\(&K_Microsoft_Xna_Framework_Color_arr, s1i\);', 'fotoN = s1i; s1o = 0;'), (r'm_\w+Texture2D_GetData_\w+\(nn\(s0o\), s1o\);', 'foto = nn(s0o);'),
+                           (r'(?<=f_colours;)\s*s1p = \(\(Arr \*\)nn\(s1o\)\)->n;', ' s1p = fotoN;'),
+                           (r's0p = \(iptr\)&elem<V_Microsoft_Xna_Framework_Color>\(s0o, s1i\);\s*s0i = m_\w+Color_get_R_\w+\(s0p\);', 's0i = texNegro(((O_Microsoft_Xna_Framework_Graphics_Texture *)foto)->f_id, s1i) ? 0 : 255;')):
+                c, q = re.subn(de, a_, c); n.append(q)
+            assert n == [1, 1, 2, 2], n
+            v[2] = c
+        elif v[2] and 'DisplayClass2 *)nn(s0o))->f_screenX = ' in v[2] and 'Game1' in k[1].tipo.completo:
+            # Pantalla fija: diga lo que diga el archivo de opciones, 1355x768 a pantalla completa.
+            c = v[2]
+            for campo, valor in (('screenX', '1355'), ('screenY', '768'), ('fullScreen', '1'), ('borderless', '0'), ('vSync', '1')):
+                c, n = re.subn(r'(DisplayClass2 \*\)nn\(s0o\)\)->f_%s = )[^;]+;' % campo, r'\g<1>%s;' % valor, c); assert n, campo
+            v[2] = c
+        elif k[1].tipo.completo in ('RobotGame.OptionsMenuScreen', 'RobotGame.CustomKeysMenu') and v[2]:
+            # Opciones: fuera lo que es solo de PC (resolucion, ventana, teclado); los botones, con su nombre de la Vita.
+            c, n, opc = v[2], 0, k[1].tipo.nombre == 'OptionsMenuScreen'
+            pon = r'f_(%s)MenuEntry;(\s*s2o = nn\(s0o\);\s*\(\(void \(\*\)\(Obj \*, Obj \*\)\)itf\(s2o->k, &K_\w*ICollection_1_RobotGame_MenuEntry\)\[2\]\)\(s2o, s1o\);)'
+            if k[1].nombre == '.ctor' and opc:
+                c, n = re.subn(pon % 'screenAspect|screenSize|fullscreen|borderless|vSync|apply', 'f_applyMenuEntry;', c); assert n == 6, n
+            elif k[1].nombre == '.ctor':
+                c, n = re.subn(pon % 'Left|Right|Jump|Shoot|PickUp', lambda m: {'Left': 'f_padJump', 'Right': 'f_padShoot', 'Jump': 'f_padPickUp'}.get(m[1], '') + 'MenuEntry;' + m[2] if m[1] in ('Left', 'Right', 'Jump') else m[0][:m[0].index(';') + 1], c); assert n == 5, n
+                c, n = re.subn(r'f_changingKeyboard = [^;]+;', 'f_changingKeyboard = 0;', c); assert n == 1, n
+                c, n = re.subn(r'(f_KeyboardGamepadMenuEntry;[^}]{0,300}?)m_RobotGame_MenuEntry_add_Selected_\w+\(nn\(s0o\), s1o\);', r'\1', c, count=1); assert n == 1, n
+                d = {x: re.findall(r'(LIT\(\d+\));\s*\(\(O_RobotGame_CustomKeysMenu \*\)nn\(s0o\)\)->f_%s = s1o;' % x, c)[-1] for x in ('padShoot', 'padPickUp')}  # ahi el original los tiene cambiados
+                for x, y in (('padShoot', 'padPickUp'), ('padPickUp', 'padShoot')):
+                    i = c.rindex('->f_%s = s1o;' % x); j = c.rindex(d[x], 0, i); c = c[:j] + d[y] + c[j + len(d[x]):]
+            elif k[1].nombre == 'SetMenuEntryText' and not opc:
+                c, n = re.subn(r'(s2o = )(\(\(O_RobotGame_CustomKeysMenu \*\)nn\(s2o\)\)->f_pad\w+);', r'\1boton_vita(\2);', c); assert n == 4, n
+            elif opc and c.count('IntProtect_') == 4:
+                for campo, valor in (('f_X', '1355.0f'), ('f_Y', '768.0f'), (r'f_fullscreen_\w+', '1'), (r'f_borderless_\w+', '0'), (r'f_vSync_\w+', '1')):
+                    c, n = re.subn('(%s = )[^;]+;' % campo, lambda m: m[1] + valor + ';', c); assert n == 1, campo
+            elif not opc and c.count('f_pickUp = ') == 1 and c.count('readerStringProtect') == 5:  # el original no volvia a leer los del mando
+                i = c.index('f_right = s1o;') + 14; j = c.index('f_pickUp = s1o;') + 15
+                c = c[:j] + ''.join(c[i:j].replace('f_pickUp', 'f_' + x) for x in ('padJump', 'padShoot', 'padPickUp', 'padGunWheel')) + c[j:]
+            v[2] = c
         elif k[1].tipo.completo == 'RobotGame.Controller' and k[1].nombre == 'loadControls':  # con mando, el original no da boton al arma anterior: L
             v[2] = v[2].replace('{', '{ ((O_RobotGame_Controller *)a0)->f_pLastGun = 256;', 1)
         elif k[1].tipo.completo == 'RobotGame.Controller' and k[1].nombre == 'getGun':  # arma elegida tocando la pantalla
@@ -1400,7 +1438,38 @@ def main():
             i = v[2].index(';', v[2].index('goto L', i + 6)) + 1  # tras la salida de ese nivel, que no deja cambiar
             i = v[2].index(':', i) + 1
             v[2] = v[2][:i] + ' if (!a1 && arma_tactil >= 0) { int k = arma_tactil; arma_tactil = -1; return ((Arr *)nn(((O_RobotGame_Controller *)a0)->f_gunOrder))->o()[k]; }' + v[2][i:]
-    tr.puentes = ['int nivel_prueba;', 'int arma_tactil = -1;', 'void entrada_juego(Obj *args) { %s(args); }' % tr.met[(t, ent, ())][0]]
+        elif k[1].tipo.completo == 'RobotGame.Global' and k[1].nombre == 'project' and os.path.exists('work/atajos/humo.cpp'):  # el humo, solo donde se ve (atajo privado)
+            c = v[2]; g = lambda n: 'E_RobotGame_Global.' + re.search(r'\bf_%s_\d+' % n, todo).group(0)
+            todo = c + ''.join(x[2] or '' for y, x in tr.met.items() if y[1].tipo.completo == 'RobotGame.Global' and y[1].nombre in ('pressure', 'flowBoundries', 'setBoundries', 'setFlowSize', 'setup'))
+            i = re.search(r'\w+Global_copyDensity_\w+\(\);', c).start(); limites = re.search(r'\w+Global_setBoundries_\w+\(\);', c).group(0)
+            v[2] = c[:i] + 'float x = ((V_Microsoft_Xna_Framework_Vector2 *)&((O_RobotGame_Player *)nn(elem<Obj *>(((O_RobotGame_Level *)nn(%s))->f_players, 0)))->f_offset)->f_X; if (humo_prueba) humo_echa(%s, x / 16.f); if (humo_rapido) { %s humo(%s, %s, %s, (float)(f2i(x / 16.f) - %s), l0, %s, %s, %s, %s); return; }\n' % ((g('level'), g('density'), limites) + tuple(map(g, ('density', 'flow', 'boundries', 'flowOffsetX', 'maxSmokeMovement', 'flowDampen', 'flowWidth', 'flowHeight')))) + c[i:]
+    # Dibujos de los margenes tactiles: que armas tiene el jugador (un bit cada una) y cual lleva. -1: no se esta jugando.
+    for k, v in tr.met.items():
+        if k[1].tipo.completo == 'RobotGame.GameplayScreen' and k[1].nombre == 'Draw':
+            v[2] = v[2].replace('{', '{ jugando = true;', 1)
+    todo = ''.join(v[2] or '' for k, v in tr.met.items() if k[1].tipo.completo == 'RobotGame.GameplayScreen')
+    nivel = 'E_RobotGame_Global.' + re.search(r'\bf_level_\d+', todo).group(0)
+    armas = '''int armas_juego(int *lleva) {
+    *lleva = -1; const bool j = jugando; jugando = false; if (!j || !%s) return -1;
+    O_RobotGame_Level *n = (O_RobotGame_Level *)%s; if (!n->f_players || !((Arr *)n->f_players)->n) return -1;
+    if (n->f_levelName && texto_de(n->f_levelName) == "SuperCrateBox") return 0;
+    O_RobotGame_Player *p = (O_RobotGame_Player *)elem<Obj *>(n->f_players, 0); if (!p || !p->f_controller) return -1;
+    Arr *o = (Arr *)((O_RobotGame_Controller *)p->f_controller)->f_gunOrder; if (!o) return -1;
+    std::string g; if (p->f_playerGun && ((O_RobotGame_Gun *)p->f_playerGun)->f_name) g = texto_de(((O_RobotGame_Gun *)p->f_playerGun)->f_name);
+    int r = 0; for (int i = 0; i < 8 && i < (int)o->n; i++) if (o->o()[i]) { const std::string t = texto_de(o->o()[i]); if (t.size() > 1) { r |= 1 << i; if (t == g) *lleva = i; } }
+    return r;
+}''' % (nivel, nivel)
+    donde = '''std::string donde_juego() {
+    if (!%s) return "sin nivel"; O_RobotGame_Level *n = (O_RobotGame_Level *)%s; if (!n->f_players || !((Arr *)n->f_players)->n) return "sin jugador";
+    O_RobotGame_Player *p = (O_RobotGame_Player *)elem<Obj *>(n->f_players, 0); if (!p) return "sin jugador"; const float *a = (const float *)&p->f_position, *b = (const float *)&p->f_offset; char t[160];
+    snprintf(t, sizeof t, "%%s: jugador en %%.0f %%.0f, camara %%.0f %%.0f, vida %%d", n->f_levelName ? texto_de(n->f_levelName).c_str() : "?", a[0], a[1], b[0], b[1], (int)p->f_hp); return t;
+}''' % (nivel, nivel)
+    boton = '''Obj *boton_vita(Obj *s) {
+    static const char *const n[][2] = {{"A", "CROSS"}, {"B", "CIRCLE"}, {"X", "SQUARE"}, {"Y", "TRIANGLE"}, {"LeftShoulder", "TRIANGLE"}, {"RightShoulder", "TRIANGLE"}};
+    if (s) { const std::string t = texto_de(s); for (auto &x : n) if (t == x[0]) return cad_de(x[1]); }
+    return s;
+}'''
+    tr.puentes = [armas, donde, boton, 'int nivel_prueba;', 'int arma_tactil = -1;', 'void entrada_juego(Obj *args) { %s(args); }' % tr.met[(t, ent, ())][0]]
     tr.emite(a.salida, a.partes)
     ju = sum(k[1].tipo.asm.nombre == 'TrashTV' for k in tr.met)
     print('traducidos %d metodos (%d del juego), %d clases, %d textos; %.1f s' % (len(tr.met), ju, len(tr.clases), len(tr.lit_l), time.time() - t0))

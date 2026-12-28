@@ -6,10 +6,13 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "audio/sonido.h"
 #include "datos/paquete.h"
 #include "grafica/pinta.h"
 #include "rt/plataforma.h"
 #include "tipos.h"
+
+bool humo_rapido = true; int humo_prueba = 0;  // atajo del humo (work/atajos/humo.cpp, privado); sin ese archivo se usa el original
 
 Mando mandos[4];
 uint32_t teclas[8];
@@ -59,11 +62,24 @@ Obj *n_Vita_Motor_Texto(Obj *b, int32_t i, int32_t n) { return cad_de(std::strin
 Obj *n_Vita_Motor_Octetos(Obj *s) { std::string t = texto_de(s); return octetos(std::vector<uint8_t>(t.begin(), t.end())); }
 
 // ---- cuadro ----
-static int cuadro;
-int32_t n_Vita_Motor_EmpiezaCuadro() { cuadro++; return plataformaEmpieza(); }
-void n_Vita_Motor_EntreLogicaYDibujo() { plataformaMitad(); pintaEmpieza(); }
+int32_t n_Vita_Motor_EmpiezaCuadro() { sonidoCuadro(); return plataformaEmpieza(); }
+void n_Vita_Motor_EntreLogicaYDibujo() { sonidoPublica(); plataformaMitad(); pintaEmpieza(); }
+bool jugando;
+// En los margenes negros, tocar un dibujo da ese arma (cuatro a cada lado). Solo se ven las que ya se tienen.
+static void margenes() {
+    static int edad = 0; if (arma_tactil < 0) edad = 0; else if (++edad > 10) arma_tactil = -1;  // un toque fuera del juego no se guarda
+    int lleva; const int hay = armas_juego(&lleva); if (hay <= 0) return;
+    static const char *const nom[8] = {"PickUpPistol", "DualSMGPickUp", "machineGunPickUp", "PickUpShotgun", "PickUpBow", "PickUpSticky", "C4PickUp", "PickUpTVRemote"};
+    static int im[8], lote = 0; if (!lote) { lote = loteNuevo(); for (int i = 0; i < 8; i++) im[i] = texCarga(std::string("content/") + nom[i]); }
+    loteEmpieza(lote);
+    for (int i = 0; i < 8; i++) if (hay >> i & 1) {
+        const float a = (float)texMide(im[i], false), b = (float)texMide(im[i], true), k = 110 / std::max(a, b); const uint32_t c = i == lleva ? 0xffffffff : 0x80808080;
+        loteCuadro(lote, im[i], i < 4 ? 78.f : 1277.f, 96.f + 192 * (i & 3), a * k, b * k, 0, 0, a, b, c, 0, .5f, .5f, 0);
+    }
+    lienzo(0); loteAcaba(lote, 0 | 5 << 4 | 0 << 12 | 5 << 16, 1, 0, 0, 0);
+}
 void n_Vita_Motor_AcabaCuadro() {
-    pintaAcaba(); plataformaAcaba();
+    margenes(); pintaAcaba(); plataformaAcaba();
     // Nada del juego a medias en este punto (solo Run, que cuelga de Game.actual): se puede limpiar.
     if (barreMemoria(4000) && memoria.desde > 6u << 20) limpia(raicesNada, false);
 }
@@ -103,25 +119,20 @@ int32_t n_Vita_Motor_LetraAlto(int32_t f) { return letraAlto(f); }
 float n_Vita_Motor_LetraMide(int32_t f, Obj *s, int32_t alto, uint8_t y) { Cad *c = (Cad *)s; float m[2]; letraMide(f, c->c, c->n, alto, m); return m[y]; }
 void n_Vita_Motor_LetraPinta(int32_t l, int32_t f, Obj *s, int32_t alto, float x, float y, uint32_t c, float giro, float ox, float oy, float ex, float ey) { Cad *t = (Cad *)s; letraPinta(l, f, t->c, t->n, alto, x, y, c, giro, ox, oy, ex, ey); }
 
-// ---- sonido: de momento mudo; lleva la cuenta de lo que suena para que el juego siga su curso ----
-struct Mudo { int est, fin; bool vivo; };
-static std::vector<Mudo> cues(1);
-void n_Vita_Motor_SonidoAbre(Obj *) {}
+// ---- sonido ----
+void n_Vita_Motor_SonidoAbre(Obj *) { sonidoAbre(); }
 void n_Vita_Motor_SonidoBanco(Obj *, Obj *) {}
-void n_Vita_Motor_SonidoCuadro() {}
-void n_Vita_Motor_SonidoVariable(Obj *, float) {}
-int32_t n_Vita_Motor_CategoriaDe(Obj *) { return 0; }
-void n_Vita_Motor_Categoria(int32_t, int32_t, float) {}
-int32_t n_Vita_Motor_CueNuevo(Obj *) {
-    for (size_t i = 1; i < cues.size(); i++) if (!cues[i].vivo) { cues[i] = {0, 0, true}; return (int)i; }
-    cues.push_back({0, 0, true}); return (int)cues.size() - 1;
-}
-void n_Vita_Motor_CueSuelta(int32_t c) { cues[c].vivo = false; }
-int32_t n_Vita_Motor_CueEstado(int32_t c) { Mudo &m = cues[c]; if (m.est == 1 && cuadro > m.fin) m.est = 3; return m.est; }
-void n_Vita_Motor_CueToca(int32_t c) { cues[c].est = 1; cues[c].fin = cuadro + 120; }
-void n_Vita_Motor_CuePara(int32_t c, uint8_t) { cues[c].est = 3; }
-void n_Vita_Motor_CueVariable(int32_t, Obj *, float) {}
-void n_Vita_Motor_Cue3D(int32_t, float, float, float, float, float, float) {}
+void n_Vita_Motor_SonidoCuadro() {}  // se hace en EmpiezaCuadro, tambien en las pantallas donde el juego no lo pide
+void n_Vita_Motor_SonidoVariable(Obj *n, float v) { variableGlobal(texto_de(n), v); }
+int32_t n_Vita_Motor_CategoriaDe(Obj *n) { return categoriaDe(texto_de(n)); }
+void n_Vita_Motor_Categoria(int32_t c, int32_t que, float v) { categoria(c, que, v); }
+int32_t n_Vita_Motor_CueNuevo(Obj *n) { return avisoNuevo(texto_de(n)); }
+void n_Vita_Motor_CueSuelta(int32_t c) { avisoSuelta(c); }
+int32_t n_Vita_Motor_CueEstado(int32_t c) { return avisoEstado(c); }
+void n_Vita_Motor_CueToca(int32_t c) { avisoToca(c); }
+void n_Vita_Motor_CuePara(int32_t c, uint8_t ya) { avisoPara(c, ya); }
+void n_Vita_Motor_CueVariable(int32_t c, Obj *n, float v) { avisoVariable(c, texto_de(n), v); }
+void n_Vita_Motor_Cue3D(int32_t c, float ex, float ey, float ez, float ox, float oy, float oz) { avisoSitio(c, ex, ey, ez, ox, oy, oz); }
 
 // ---- videos: pendiente ----
 int32_t n_Vita_Motor_VideoCarga(Obj *) { return 1; }

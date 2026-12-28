@@ -1,14 +1,26 @@
 # Checkpoint (28-12-2026)
 
-- **Hito 1 🖥️:** el juego traducido arranca en el Vita3K propio: menú, y niveles 9, 10 y 22 (andar, saltar, disparar). Se ve como en la versión de PC. **Nada visto aún en una Vita.**
-- **Cómo se hace:** `bash tools/compila.sh pc|vita|todo` → `build/pc/convierte.exe "<carpeta del juego>" build/datos.pak` → `pwsh tools/vita3k.ps1 -Prueba <archivo>`. En PC: `tools/prueba_pc.sh`.
-- **Pruebas en la consola virtual** (`prueba.txt`, solo VPK de pruebas): `nivel N`, `fotos a b c`, `volcar N` (cada capa del cuadro), `banco`, o `cuadro botones(hex) duración`.
-- **Datos:** 1,2 GB → 164 MB (`datos.pak`); imágenes en memoria de ~210 a 37–72 MiB, casi iguales a la vista.
-- **Sin hacer:** sonido (mudo), vídeos (en negro), pantalla partida, avisos con los botones de la Vita, dibujos de las armas en los márgenes táctiles, pantalla de carga.
-- **Armas 🖥️:** R + dirección abre la rueda y elige; L vuelve al arma anterior. **Sin comprobar:** el táctil (ocho botones en los márgenes) compila, pero no se ha visto actuar.
-- **Riesgos para 60 fps:** entrar a un nivel deja un cuadro de 0,3 a 21 s (el juego dibuja y lee todo de golpe) y en los niveles 10 y 22 la lógica marcó 17–75 ms de media en Vita3K mientras cargaba. Vita3K no vale para medir: hace falta la prueba temprana en consola.
+- **Hito 2 🖥️ (Vita3K y PC; nada visto aún en una Vita):** sonido y música, táctil, menús para la Vita, humo rápido y los 73 niveles abiertos uno a uno.
+- **Sonido 🖥️:** se lee el banco original y se mezcla en un hilo del segundo núcleo; otro lee la música de la tarjeta. 200 efectos en memoria (26,4 MiB), 0 lecturas tarde en Vita3K. El coste (0,3–0,9 ms por cuadro) está medido en Vita3K y no vale: hay que medirlo en consola.
+- **Música al entrar desde el menú:** calla hasta el siguiente cambio de nivel. Así está escrito en el original (`GameplayScreen` llama a `stopMusic` tras cargar). No se ha podido comparar con el juego en marcha: falta XNA en este PC.
+- **Los dos vídeos `.wmv` no se usan:** ningún nivel los crea.
+- **Humo:** era el 85–90 % de la lógica. `work/atajos/humo.cpp` (privado: reescribe código del juego, regla 35; sin él se compila con el humo original) calcula solo lo que se ve; con humo a propósito, la foto es igual (diferencia máxima 1 de 255) en el nivel 9.
+- **Teles que enseñan cada arma (niveles 7, 8, 10, 46, 66, 71):** el original releía el fotograma del disco en cada cuadro para buscar un punto negro. Ahora se apunta al cargarlo. La misma imagen pedida dos veces se guarda una (nivel 46: de 96,5 a 66 MiB).
+- **Nieve al cambiar de nivel:** solo llenaba una franja; la misma imagen iba en dos unidades con modos distintos. Arreglado en `loteAcaba`.
+- **Niveles (PC):** 67 abren sin errores. 2 está vacío en el original; 30, 32, 34 y 49 son «el otro mundo» de otro nivel y 69 es de dos jugadores: no se cargan sueltos. Abrir no es completar: solo se ha completado el primero (8), con guardado y paso al centro (22).
+- **Vita3K calca al PC 🖥️:** con `azar 7` y las mismas pulsaciones, el primer nivel entero (New Game → centro, 5390 cuadros) da las mismas posiciones, guarda igual y las 9 fotos comparadas difieren 0,1 de 255 de media. El VPK de jugar arranca.
+- **Táctil 🖥️:** en los márgenes salen las armas que se tienen, con la elegida iluminada. Visto en Vita3K.
+- **Pantalla fija (regla 38 de VitaComun):** los menús ya no tienen nada de pantalla ni de teclado, y lo que diga el archivo de opciones se ignora (probado con uno de 1920×1080: sale igual y se corrige al guardar). Son arreglos sobre el código traducido, en `traduce.py` (`Game1`, `OptionsMenuScreen`, `CustomKeysMenu`).
+- **Botones:** el juego los enseña por su nombre de la Vita (CROSS, CIRCLE, SQUARE, TRIANGLE, R), también al cambiarlos. No hay imágenes con botones de mando. El original guardaba los del mando pero no los volvía a leer en ese menú: arreglado.
+- **Panel trasero y giro:** sin uso. Se dispara de frente, no se apunta, y un toque sin querer cambiaría de arma o soltaría un objeto. Las armas van en el táctil delantero.
+- **Coger, soltar y lanzar 🖥️:** nivel 10 en PC. **Opciones y segundo arranque 🖥️:** en Vita3K.
+- **Se compila y prueba:** `bash tools/compila.sh pc|vita|todo` · convertir: `build/pc/convierte.exe "<carpeta del juego>" build/datos.pak` · Vita3K: `pwsh tools/vita3k.ps1 -Prueba <archivo>` · PC: `tools/prueba_pc.sh` y `tools/niveles.sh <salida> <cuadros> <niveles…>` · dónde se va el tiempo: `--perfil` y `tools/perfil.py`.
+- **Pruebas en la consola virtual** (`prueba.txt`, solo VPK de pruebas): `nivel N`, `azar N` (partida repetible, igual que `--azar` en PC), `fotos a b c`, `toque cuadro x y`, `volcar N`, `banco`, o `cuadro botones(hex) duración`.
+- **Datos:** 1,2 GB → 265 MB (`datos.pak`, 101 de sonido).
+- **Sin hacer:** pantalla partida (dos jugadores), pantalla de carga, menú MODS, LiveArea final, completar los demás niveles.
+- **Riesgos para 60 fps:** entrar a un nivel deja un cuadro largo (0,3 a 21 s en Vita3K). Los 6 primeros segundos de los niveles con tele cargan un fotograma por cuadro. Vita3K no vale para medir: hace falta la prueba temprana en consola.
 - **Bordes de colores del nivel 22:** no es un fallo; el original insinúa así «el otro mundo» si se lleva el mando de la tele.
 - **Lección para todos (falta pasarla a `_VitaComun`, que no se puede tocar sin permiso):** en Vita3K, si lo primero que se pinta con vitaGL es la pantalla, los lienzos ya no reciben nada y se pierde lo siguiente. Arreglo: antes de nada, limpiar un lienzo de 16x16 y después las tres limpiezas de pantalla. Probado con `banco`; en consola, sin comprobar.
 - **Privado:** `work/` y `build/` (código leído o traducido, datos y VPK). Los VPK de ahora llevan lógica traducida: no se publican.
-- **Siguiente:** prueba temprana en consola (pedir una Vita) o sonido.
-- **Aviso:** quedaban 13 GB libres en C:.
+- **Siguiente:** prueba temprana en consola (pedir una Vita).
+- **Aviso:** poco disco (13–14 GB) y poca memoria libre en el PC cuando compilan otras sesiones: pruebas de dos en dos como mucho, y los tiempos medidos entonces no valen.

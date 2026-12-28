@@ -8,13 +8,14 @@
 struct Entrada { std::string nombre; uint64_t pos; uint32_t n; };
 static std::vector<Entrada> todas;
 static Trozos *archivo;
+static std::string ruta;
 static std::string limpio(const std::string &r) {
     std::string s; for (char c : r) { c = c == '\\' ? '/' : (char)tolower((unsigned char)c); if (c == '/' && (s.empty() || s.back() == '/')) continue; s += c; }
     if (!s.empty() && s.back() == '/') s.pop_back();
     return s;
 }
 bool paqueteAbre(const std::string &r) {
-    uint32_t c[8]; archivo = abreTrozos(r); if (!archivo) return false;
+    uint32_t c[8]; ruta = r; archivo = abreTrozos(r); if (!archivo) return false;
     if (!leeTrozo(archivo, 0, c, 32) || c[0] != kMagiaPaquete || c[1] != kVersionPaquete) { anota("ERROR: datos.pak es de otra version o esta roto"); cierraTrozos(archivo); archivo = nullptr; return false; }
     std::vector<uint8_t> b(c[4]); if (!leeTrozo(archivo, (uint64_t)c[3] << 4, b.data(), b.size())) { anota("ERROR: datos.pak esta incompleto"); cierraTrozos(archivo); archivo = nullptr; return false; }
     todas.reserve(c[2]);
@@ -36,4 +37,8 @@ bool paqueteLista(const std::string &carpeta, std::vector<std::string> &v) {
     const std::string s = limpio(carpeta) + "/";
     for (size_t i = desde(s); i < todas.size() && todas[i].nombre.compare(0, s.size(), s) == 0; i++) if (todas[i].nombre.find('/', s.size()) == std::string::npos) v.push_back(todas[i].nombre.substr(s.size()));
     return true;
+}
+Trozos *paqueteSitio(const std::string &nombre, uint64_t &pos, uint32_t &n) {
+    const std::string s = limpio(nombre); const size_t i = desde(s); if (!archivo || i >= todas.size() || todas[i].nombre != s) return nullptr;
+    pos = todas[i].pos; n = todas[i].n; return abreTrozos(ruta);
 }

@@ -15,3 +15,5 @@ bool paqueteHay();
 bool paqueteLee(const std::string &nombre, std::vector<uint8_t> &b);    // el nombre, con cualquier mezcla de barras y mayusculas
 bool paqueteExiste(const std::string &nombre);                          // archivo o carpeta
 bool paqueteLista(const std::string &carpeta, std::vector<std::string> &v);
+struct Trozos;
+Trozos *paqueteSitio(const std::string &nombre, uint64_t &pos, uint32_t &n);   // donde esta dentro de datos.pak, para leerlo por partes desde otro hilo
