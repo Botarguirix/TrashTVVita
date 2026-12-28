@@ -1,0 +1,162 @@
+// Trash TV para PS Vita: arranque, mandos, tactil y bloqueo a 60 FPS.
+#include <malloc.h>
+#include <psp2/ctrl.h>
+#include <psp2/display.h>
+#include <psp2/io/dirent.h>
+#include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/power.h>
+#include <psp2/touch.h>
+#include <vitaGL.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "datos/paquete.h"
+#include "grafica/foto.h"
+#include "grafica/pinta.h"
+#include "rt/plataforma.h"
+#include "tipos.h"
+
+int _newlib_heap_size_user = 160 * 1024 * 1024;
+unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;  // la logica traducida anida muchas llamadas
+void entrada_juego(Obj *args);
+extern void (*alLanzar)(Obj *);
+#define BASE "ux0:data/trashtv"
+#define TXT_(x) #x
+#define TXT(x) TXT_(x)
+
+void anota(const char *f, ...) {
+    char b[1024]; va_list v; va_start(v, f); int n = vsnprintf(b, sizeof b - 1, f, v); va_end(v);
+    n = std::min(std::max(n, 0), (int)sizeof b - 2); b[n++] = '\n';
+    static bool primera = true;
+    SceUID d = sceIoOpen(BASE "/registro.txt", SCE_O_WRONLY | SCE_O_CREAT | (primera ? SCE_O_TRUNC : SCE_O_APPEND), 0666); primera = false;
+    if (d >= 0) { sceIoWrite(d, b, n); sceIoClose(d); }
+}
+bool leeArchivo(const std::string &r, std::vector<uint8_t> &b) {
+    SceUID d = sceIoOpen(r.c_str(), SCE_O_RDONLY, 0); if (d < 0) return false;
+    SceOff n = sceIoLseek(d, 0, SCE_SEEK_END); sceIoLseek(d, 0, SCE_SEEK_SET); b.resize(n > 0 ? (size_t)n : 0);
+    size_t p = 0; while (p < b.size()) { int k = sceIoRead(d, &b[p], b.size() - p); if (k <= 0) break; p += k; }
+    sceIoClose(d); return p == b.size();
+}
+struct Trozos { SceUID d; };
+Trozos *abreTrozos(const std::string &r) { SceUID d = sceIoOpen(r.c_str(), SCE_O_RDONLY, 0); return d >= 0 ? new Trozos{d} : nullptr; }
+void cierraTrozos(Trozos *t) { sceIoClose(t->d); delete t; }
+bool leeTrozo(Trozos *t, uint64_t pos, void *d, size_t n) {
+    size_t p = 0; while (p < n) { int k = sceIoPread(t->d, (uint8_t *)d + p, n - p, (SceOff)(pos + p)); if (k <= 0) return false; p += k; }
+    return true;
+}
+static double mib(size_t n) { return n / 1048576.0; }
+static bool pruebas;  // solo el VPK de pruebas mira los archivos de prueba
+static std::string prueba(const char *n) { std::vector<uint8_t> b; if (!pruebas || !leeArchivo(std::string(BASE "/") + n, b)) return ""; return std::string(b.begin(), b.end()); }
+
+// ---- mandos ----
+struct Pulsa { int de, a, b; }; static std::vector<Pulsa> guion; static std::vector<int> fotos;  // archivo prueba.txt
+static int cuadro, volcar = -1;
+static void leeMando() {
+    static const unsigned bot[][2] = {{SCE_CTRL_UP, 1}, {SCE_CTRL_DOWN, 2}, {SCE_CTRL_LEFT, 4}, {SCE_CTRL_RIGHT, 8}, {SCE_CTRL_START, 0x10}, {SCE_CTRL_SELECT, 0x20},
+        {SCE_CTRL_CROSS, 0x1000}, {SCE_CTRL_CIRCLE, 0x2000}, {SCE_CTRL_SQUARE, 0x4000}, {SCE_CTRL_TRIANGLE, 0x8000}};
+    SceCtrlData c, e; memset(&c, 0, sizeof c); memset(&e, 0, sizeof e); c.lx = c.ly = c.rx = c.ry = 128;
+    sceCtrlPeekBufferPositive(0, &c, 1); sceCtrlPeekBufferPositiveExt2(0, &e, 1);
+    int b = 0; for (auto &x : bot) if (c.buttons & x[0]) b |= x[1];
+    if (c.buttons & SCE_CTRL_LTRIGGER || e.buttons & (SCE_CTRL_LTRIGGER | SCE_CTRL_L1)) b |= 0x100;
+    if (c.buttons & SCE_CTRL_RTRIGGER || e.buttons & (SCE_CTRL_RTRIGGER | SCE_CTRL_R1)) b |= 0x200;
+    for (auto &p : guion) if (cuadro >= p.de && cuadro < p.a) b |= p.b;
+    float x = (c.lx - 127.5f) / 127.5f, y = (127.5f - c.ly) / 127.5f; const float l = std::sqrt(x * x + y * y), k = l > .15f ? std::min(1.f, (l - .15f) / .75f) / l : 0; x *= k; y *= k;
+    // Con R (rueda de armas) la cruceta tambien elige: la rueda del juego solo mira la palanca.
+    if (b & 0x200 && b & 15) { x = (b & 8 ? 1.f : 0.f) - (b & 4 ? 1.f : 0.f); y = (b & 1 ? 1.f : 0.f) - (b & 2 ? 1.f : 0.f); }
+    Mando &m = mandos[0]; m.botones = b; m.ejes[0] = x; m.ejes[1] = y;
+    // Tactil: los margenes negros a los lados de la imagen son ocho botones, uno por arma (cuatro a cada lado).
+    static bool antes = false; SceTouchData t; memset(&t, 0, sizeof t); const bool hay = sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) > 0 && t.reportNum > 0;
+    if (hay && !antes) { const int tx = t.report[0].x / 2, f = std::clamp(t.report[0].y / 2 / 136, 0, 3); if (tx < 117) arma_tactil = f; else if (tx >= 960 - 117) arma_tactil = 4 + f; }
+    antes = hay;
+}
+
+// ---- cuadro ----
+static SceUInt64 ini, t0, t1, sLog, sPin, sEnt, mLog, mPin; static int n, perdidos, ultimo;
+static SceUInt64 ya() { return sceKernelGetProcessTimeWide(); }
+int32_t plataformaMilis() { return (int32_t)(ya() / 1000); }
+static void anotaRecursos() {
+    static SceUInt64 antes[4], t; SceKernelSystemInfo s; memset(&s, 0, sizeof s); s.size = sizeof s; const SceUInt64 h = ya(); float c[4] = {-1, -1, -1, -1};
+    if (sceKernelGetSystemInfo(&s) >= 0) for (int i = 0; i < 4; i++) { SceUInt64 q = *(SceUInt64 *)&s.cpuInfo[i].idleClock; if (t) c[i] = 100.f - 100.f * (q - antes[i]) / (h - t); antes[i] = q; }
+    t = h; SceKernelFreeMemorySizeInfo m; memset(&m, 0, sizeof m); m.size = sizeof m; sceKernelGetFreeMemorySize(&m); struct mallinfo a = mallinfo();
+    anota("recursos: nucleos %.0f/%.0f/%.0f/%.0f %%, monton %.1f MiB, libre RAM %.1f VRAM %.1f MiB, vgl libre VRAM %.1f RAM %.1f MiB, imagenes %.1f MiB, objetos %.1f MiB en %u, %d limpiezas | relojes %d/%d MHz | sonido: aun sin hacer",
+          c[0], c[1], c[2], c[3], mib(a.uordblks), mib(m.size_user), mib(m.size_cdram), mib(vglMemFree(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_RAM)), pintaBytes(), mib(memoria.bytes), (unsigned)memoria.objetos, memoria.limpiezas, scePowerGetArmClockFrequency(), scePowerGetGpuClockFrequency());
+}
+int plataformaEmpieza() { cuadro++; leeMando(); t0 = ya(); if (!ini) { ini = t0; ultimo = sceDisplayGetVcount(); } return 1; }  // un paso por cuadro: 60 exactos
+void plataformaMitad() { t1 = ya(); pintaVuelca(cuadro == volcar ? BASE "/fotos" : ""); }
+void plataformaAcaba() {
+    const SceUInt64 t2 = ya(), l = t1 - t0, p = t2 - t1; sLog += l; sPin += p; mLog = std::max(mLog, l); mPin = std::max(mPin, p);
+    if (std::find(fotos.begin(), fotos.end(), cuadro) != fotos.end()) { std::vector<uint8_t> f; pintaFoto(f); char r[80]; snprintf(r, sizeof r, BASE "/fotos/f%05d.png", cuadro); if (!guardaPng(r, f.data(), 960, 544)) anota("no se pudo guardar %s", r); }
+    const SceUInt64 e = ya(); vglSwapBuffers(GL_FALSE); if (sceDisplayGetVcount() == ultimo) sceDisplayWaitVblankStart(); sEnt += ya() - e;
+    const int v = sceDisplayGetVcount(); if (v - ultimo > 1) perdidos += v - ultimo - 1;
+    ultimo = v; n++;
+    if (const SceUInt64 h = ya(); h - ini > 5000000) {
+        const double lo = sLog / 1000.0 / n, pi = sPin / 1000.0 / n, en = sEnt / 1000.0 / n;
+        anota("cuadro %d: fps %.2f, logica %.2f ms (max %.1f), dibujo %.2f ms (max %.1f), entrega %.2f ms, refrescos perdidos %d | %d tandas, %d cuadros, %d lienzos, %d efectos", cuadro, n * 1e6 / (h - ini), lo, mLog / 1000.0, pi, mPin / 1000.0, en, perdidos, pintaCuenta.tandas, pintaCuenta.cuadros, pintaCuenta.lienzos, pintaCuenta.efectos);
+        if (perdidos > n / 50) anota("limite: %s", lo + pi > 16.6 ? "[CPU-bound] hilo principal" : en > 5 ? "[GPU-bound] se espera a la grafica" : "tirones sueltos (cargas)");
+        anotaRecursos(); sLog = sPin = sEnt = mLog = mPin = 0; n = perdidos = 0; ini = ya();
+    }
+}
+static void excepcion(Obj *o) {
+    static int k = 0; if (k++ >= 40) return;
+    std::string m; if (asignable(o->k, &K_System_Exception)) m = texto_de(((O_System_Exception *)o)->f_mensaje);
+    anota("excepcion en el cuadro %d: %s %s", cuadro, o->k->nombre, m.c_str());
+}
+static void leePrueba() {  // prueba.txt: "nivel N", "fotos a b c", o "cuadro botones(hex) duracion"
+    std::string s = prueba("prueba.txt"); size_t p = 0;
+    while (p < s.size()) {
+        size_t q = s.find('\n', p); if (q == std::string::npos) q = s.size();
+        std::string l = s.substr(p, q - p); p = q + 1; int a, d; unsigned b;
+        if (sscanf(l.c_str(), "nivel %d", &a) == 1) nivel_prueba = a;
+        else if (sscanf(l.c_str(), "volcar %d", &a) == 1) volcar = a;
+        else if (l.rfind("fotos ", 0) == 0) { const char *c = l.c_str() + 6; char *f; for (;;) { long x = strtol(c, &f, 10); if (f == c) break; fotos.push_back((int)x); c = f; } }
+        else if (sscanf(l.c_str(), "%d %x %d", &a, &b, &d) == 3) guion.push_back({a, a + d, (int)b});
+    }
+    if (!s.empty()) { sceIoMkdir(BASE "/fotos", 0777); anota("AVISO: hay ordenes de prueba (%d pulsaciones, %d fotos, nivel %d)", (int)guion.size(), (int)fotos.size(), nivel_prueba); }
+}
+static void banco() {  // pruebas: que formas de lienzo funcionan
+    auto lee = [](GLuint f, const char *que, int i) { uint8_t p[4] = {1, 2, 3, 4}; glFinish(); glBindFramebuffer(GL_FRAMEBUFFER, f); glReadPixels(100, 100, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p); anota("banco cuadro %d, %s: %d %d %d %d (%x)", i, que, p[0], p[1], p[2], p[3], glGetError()); };
+    GLuint t, f; glActiveTexture(GL_TEXTURE0); glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &f); glBindFramebuffer(GL_FRAMEBUFFER, f); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+    for (int i = 0; i < 8; i++) {
+        if (i >= 4) { glBindFramebuffer(GL_FRAMEBUFFER, f); glViewport(0, 0, 512, 512); glClearColor(1, .5f, 0, 1); glClear(GL_COLOR_BUFFER_BIT); if (i & 1) lee(f, "lienzo", i); }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, 960, 544); glClearColor(0, 1, i / 10.f, 1); glClear(GL_COLOR_BUFFER_BIT); if (i & 1) lee(0, "pantalla", i);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0); vglSwapBuffers(GL_FALSE); if (i & 1) { lee(f, "lienzo tras entregar", i); lee(0, "pantalla tras entregar", i); }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+}
+int main() {
+    uint32_t fp; __asm__ volatile("vmrs %0, fpscr" : "=r"(fp)); fp &= ~(3u << 24); __asm__ volatile("vmsr fpscr, %0" : : "r"(fp));  // mismos decimales que en PC
+    for (const char *d : {"ux0:data", BASE, BASE "/partida", BASE "/partida/TrashTVSaves", BASE "/graficos"}) sceIoMkdir(d, 0777);
+    SceIoStat st; pruebas = sceIoGetstat("app0:pruebas.txt", &st) >= 0;
+    anota("[version] port " TXT(VERSION_PORT) ", VPK de %s", pruebas ? "pruebas" : "jugar");
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0);
+    sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG); sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+    rutaDatos = BASE; rutaGuardar = BASE "/partida";
+    // La proporcion de la Vita, con la altura para la que se hizo el juego.
+    if (sceIoGetstat(BASE "/partida/TrashTVSaves/Options", &st) < 0) { SceUID d = sceIoOpen(BASE "/partida/TrashTVSaves/Options", SCE_O_WRONLY | SCE_O_CREAT, 0666); static const char o[] = "1355\r\n768\r\nTrue\r\nFalse\r\n100\r\n100\r\nTrue\r\n"; if (d >= 0) { sceIoWrite(d, o, sizeof o - 1); sceIoClose(d); } }
+    leePrueba();
+    vglInitExtended(0, 960, 544, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE);
+    {  // lo primero que se pinta debe ser un lienzo: si es la pantalla, en Vita3K los lienzos ya no reciben nada (medido con "banco")
+        GLuint t, f; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 16, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glGenFramebuffers(1, &f); glBindFramebuffer(GL_FRAMEBUFFER, f); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+        glViewport(0, 0, 16, 16); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, 960, 544);
+    }
+    for (int i = 0; i < 3; i++) { glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); vglSwapBuffers(GL_FALSE); }
+    anota("grafica lista: VRAM %.1f MiB, libre %.1f", mib(vglMemTotal(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_VRAM)));
+    if (prueba("prueba.txt").find("banco") != std::string::npos) banco();
+    if (!paqueteAbre(BASE "/datos.pak")) { anota("ERROR: falta " BASE "/datos.pak (lo crea el convertidor en el PC)"); sceKernelDelayThread(3000000); sceKernelExitProcess(0); }
+    alLanzar = excepcion; pintaInicia(960, 544);
+    anota("programa basico listo, %.0f ms desde el inicio", ya() / 1000.0);
+    entrada_juego(nuevo_arr(&K_string_arr, 0));
+    anota("fin en el cuadro %d", cuadro);
+    sceKernelExitProcess(0); return 0;
+}

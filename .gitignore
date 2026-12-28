@@ -1,0 +1,17 @@
+# Privado: juego, codigo leido o traducido, builds
+work/
+build/
+*.vpk
+*.xnb
+*.xwb
+*.xsb
+*.xgs
+*.wmv
+*.lvl
+*.oel
+*.psp2dmp
+.claude/
+CLAUDE.md
+__pycache__/
+*.pak
+*.log

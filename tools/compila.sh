@@ -1,0 +1,23 @@
+#!/bin/bash
+# Traduce la logica de la copia del usuario y compila. Uso: tools/compila.sh pc|vita|todo
+set -e
+cd "$(dirname "$0")/.."
+export VITASDK="${VITASDK:-C:/vitasdk}"; export PATH="$PATH:/c/msys64/ucrt64/bin:$(cygpath -u "$VITASDK")/bin"
+JUEGO="${TRASHTV:-C:/Program Files (x86)/Steam/steamapps/common/Trash TV}"
+PY="${PYTHON:-python}"; GEN=build/gen OBJ=build/pc/obj
+mkdir -p $GEN $OBJ
+if [ ! -f build/cs/mscorlib.dll ] || [ -n "$(find src/cs tools/compila_cs.ps1 -newer build/cs/mscorlib.dll)" ]; then pwsh -NoProfile -File tools/compila_cs.ps1; fi
+if [ ! -f $GEN/datos.cpp ] || [ -n "$(find build/cs/mscorlib.dll tools/traductor/*.py src/rt/*.cpp src/rt/rt.h -newer $GEN/datos.cpp)" ]; then $PY tools/traductor/traduce.py "$JUEGO/TrashTV.exe" build/cs/mscorlib.dll $GEN --rt src/rt --partes 24; fi
+if [ ! -f $GEN/efectos.cpp ] || [ tools/efectos.py -nt $GEN/efectos.cpp ]; then $PY tools/efectos.py "$JUEGO/Content/shaders" $GEN/efectos.cpp; fi
+if [ "$1" != vita ]; then
+  F="-std=c++17 -O2 -Isrc -I$GEN -fwrapv -fno-strict-aliasing -ffp-contract=off"
+  for f in src/rt/*.cpp src/grafica/*.cpp src/datos/*.cpp src/pc/*.cpp $GEN/*.cpp; do
+    o=$OBJ/$(basename "$f" .cpp).o; W="-Wall -Wextra -Wno-invalid-offsetof"; [[ $f == build/* ]] && W="-w -O1"
+    if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ $GEN/tipos.h -nt "$o" ] || [ -n "$(find src -name '*.h' -newer "$o")" ]; then echo "g++ $F $W -c '$f' -o '$o'"; fi
+  done | xargs -d '\n' -P 10 -I{} bash -c '{}'
+  for o in $OBJ/codigo_*.o; do [ -f $GEN/$(basename $o .o).cpp ] || rm -f "$o"; done
+  g++ $OBJ/*.o -static -o build/pc/trashtv_pc.exe -lSDL2 -lopengl32 -lz -lsetupapi -limm32 -lversion -lwinmm -lgdi32 -lole32 -loleaut32 -luuid -lcfgmgr32 -lhid
+  [ build/pc/convierte.exe -nt src/convierte/convierte.cpp ] || g++ -std=c++17 -O3 -municode -Isrc -Wall -Wextra src/convierte/convierte.cpp -static -o build/pc/convierte.exe
+  echo "PC listo"
+fi
+if [ "$1" != pc ]; then cmake -S . -B build/vita -G Ninja >/dev/null && cmake --build build/vita; fi
