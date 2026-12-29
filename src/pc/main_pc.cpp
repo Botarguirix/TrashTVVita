@@ -183,6 +183,7 @@ int main(int n, char **v) {
 int32_t plataformaMicros() { LARGE_INTEGER f, a; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); return (int32_t)(a.QuadPart * 1000000 / f.QuadPart); }
 void plataformaDuerme(int us) { Sleep((us + 999) / 1000); }
 static DWORD WINAPI deFondo(void *f) { ((void (*)())f)(); return 0; }
+Dibujante *plataformaLetraSistema(int) { return nullptr; }   // solo existen en la consola
 void plataformaLista(const std::string &c, std::vector<std::string> &v) {
     WIN32_FIND_DATAA d; const HANDLE h = FindFirstFileA((c + "/*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return;
     do v.push_back(d.cFileName); while (FindNextFileA(h, &d));

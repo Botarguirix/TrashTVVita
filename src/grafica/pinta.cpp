@@ -456,44 +456,60 @@ static std::vector<Letra> letras(1);
 // Letra de otro archivo (menu MODS): se dibuja cada signo de nuevo en otra lamina. Las medidas (a, b, c, alto) no cambian,
 // asi ningun texto se mueve; solo cambia el dibujo.
 static std::vector<uint8_t> fuenteTtf;
+static Dibujante *dib;
+struct Ttf : Dibujante {
+    stbtt_fontinfo f;
+    bool abre() { return !fuenteTtf.empty() && stbtt_InitFont(&f, fuenteTtf.data(), stbtt_GetFontOffsetForIndex(fuenteTtf.data(), 0)); }
+    bool caja(uint16_t c, float b[4]) override {
+        const int g = stbtt_FindGlyphIndex(&f, c); int x0, y0, x1, y1; if (!g || !stbtt_GetGlyphBox(&f, g, &x0, &y0, &x1, &y1)) return false;
+        b[0] = (float)x0; b[1] = (float)y0; b[2] = (float)x1; b[3] = (float)y1; return true;
+    }
+    bool dibuja(uint16_t c, float ex, float ey, std::vector<uint8_t> &a, int &w, int &h) override {
+        const int g = stbtt_FindGlyphIndex(&f, c); int x0, y0, x1, y1; stbtt_GetGlyphBitmapBox(&f, g, ex, ey, &x0, &y0, &x1, &y1);
+        w = x1 - x0; h = y1 - y0; if (w <= 0 || h <= 0) return false;
+        a.assign((size_t)w * h, 0); stbtt_MakeGlyphBitmap(&f, a.data(), w, h, w, ex, ey, g); return true;
+    }
+};
+static Ttf ttf;
 static void viste(Letra &l) {
     if (l.tex != l.suya) texSuelta(l.tex);
     l.tex = l.suya; l.s = l.suyos;
-    stbtt_fontinfo f; int x0, y0, x1, y1, nx0, ny0, nx1, ny1;
+    float H4[4], n4[4];
     auto orig = [&](char c) -> const Signo * { auto q = l.cual.find((uint16_t)c); return q == l.cual.end() ? nullptr : &l.suyos[q->second]; };
     const Signo *H = orig('H'), *N = orig('n'); if (!H) H = orig('0');
-    if (fuenteTtf.empty() || !H || H->h <= 0 || !stbtt_InitFont(&f, fuenteTtf.data(), stbtt_GetFontOffsetForIndex(fuenteTtf.data(), 0))) return;
-    if (!stbtt_GetCodepointBox(&f, 'H', &x0, &y0, &x1, &y1) || y1 <= 0) return;
-    const float ey = H->h / y1, base = H->cy + H->h; float ex = ey;   // alto de las mayusculas, el original
-    if (N && N->w > 0 && stbtt_GetCodepointBox(&f, 'n', &nx0, &ny0, &nx1, &ny1) && nx1 > nx0) ex = std::min(ex, N->w / (nx1 - nx0));   // y las anchas, sin salirse
+    if (!dib || !H || H->h <= 0 || !dib->caja('H', H4) || H4[3] <= 0) return;
+    const float ey = H->h / H4[3], base = H->cy + H->h; float ex = ey;   // alto de las mayusculas, el original
+    if (N && N->w > 0 && dib->caja('n', n4) && n4[2] > n4[0]) ex = std::min(ex, N->w / (n4[2] - n4[0]));   // y las anchas, sin salirse
     constexpr int k = 3, W = 384;   // tres puntos por cada uno del original; W: ancho de la lamina en puntos originales
-    struct Hueco { int car, glifo, x, y, w, h; float ex; }; std::vector<Hueco> v; int x = 0, y = 0, fila = 0;
+    struct Hueco { int car, glifo, x, y, w, h; float ex; };   // glifo: el codigo del signo, o 0 si se copia el original
+    std::vector<Hueco> v; int x = 0, y = 0, fila = 0;
     for (auto &c : l.cual) {
         const Signo &o = l.suyos[c.second]; if (o.w <= 0 || o.h <= 0) continue;
-        Signo n = o; const int g = stbtt_FindGlyphIndex(&f, c.first); float gex = ex; int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
-        if (g && stbtt_GetGlyphBox(&f, g, &bx0, &by0, &bx1, &by1) && bx1 > bx0 && by1 > by0) {
+        Signo n = o; float gex = ex, bb[4] = {};
+        const bool hay = dib->caja(c.first, bb) && bb[2] > bb[0] && bb[3] > bb[1]; const float bx0 = bb[0], by0 = bb[1], bx1 = bb[2], by1 = bb[3];
+        if (hay) {
             const float paso = std::max(o.b + o.a + o.c, o.w); if ((bx1 - bx0) * gex > paso) gex = paso / (bx1 - bx0);
             n.w = (bx1 - bx0) * gex; n.h = (by1 - by0) * ey; n.cx = o.cx + (o.w - n.w) / 2; n.cy = base - by1 * ey;
         }
         const int w = (int)std::ceil(n.w) + 2, h = (int)std::ceil(n.h) + 2;
         if (x + w > W) { x = 0; y += fila; fila = 0; }
-        v.push_back({c.second, (bx1 > bx0) ? g : 0, x, y, w, h, gex}); n.x = (float)x + 1; n.y = (float)y + 1; l.s[c.second] = n; x += w; fila = std::max(fila, h);
+        v.push_back({c.second, hay ? c.first : 0, x, y, w, h, gex}); n.x = (float)x + 1; n.y = (float)y + 1; l.s[c.second] = n; x += w; fila = std::max(fila, h);
     }
     const int alto = y + fila; if (alto <= 0 || alto > 1360) { l.s = l.suyos; return; }
     std::vector<uint8_t> d((size_t)W * k * alto * k * 4), a;
     for (const Hueco &q : v) {
         const Signo &o = l.suyos[q.car];
         if (q.glifo) {
-            int gx0, gy0, gx1, gy1; stbtt_GetGlyphBitmapBox(&f, q.glifo, q.ex * k, ey * k, &gx0, &gy0, &gx1, &gy1);
-            const int w = std::min(gx1 - gx0, (q.w - 1) * k), h = std::min(gy1 - gy0, (q.h - 1) * k); if (w <= 0 || h <= 0) continue;
-            a.assign((size_t)w * h, 0); stbtt_MakeGlyphBitmap(&f, a.data(), w, h, w, q.ex * k, ey * k, q.glifo);
-            for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) memset(&d[(((size_t)(q.y + 1) * k + j) * W * k + (q.x + 1) * k + i) * 4], a[(size_t)j * w + i], 4);
+            int aw, ah; if (!dib->dibuja((uint16_t)q.glifo, q.ex * k, ey * k, a, aw, ah)) continue;
+            const int w = std::min(aw, (q.w - 1) * k), h = std::min(ah, (q.h - 1) * k);
+            for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) memset(&d[(((size_t)(q.y + 1) * k + j) * W * k + (q.x + 1) * k + i) * 4], a[(size_t)j * aw + i], 4);
         } else   // el signo no esta en esta letra: se copia el original
             for (int j = 0; j < (int)o.h * k; j++) for (int i = 0; i < (int)o.w * k; i++) memcpy(&d[(((size_t)(q.y + 1) * k + j) * W * k + (q.x + 1) * k + i) * 4], &l.px[(((size_t)o.y + j / k) * l.aw + (size_t)o.x + i / k) * 4], 4);
     }
     const int t = hueco(); Imagen &i = imgs[t]; i = Imagen(); i.w = W; i.h = alto; i.pw = W * k; i.ph = alto * k; i.viva = true; crea(i, d.data()); l.tex = t;
 }
-void pintaFuente(const std::vector<uint8_t> &ttf) { fuenteTtf = ttf; for (size_t i = 1; i < letras.size(); i++) if (!letras[i].suyos.empty()) viste(letras[i]); }
+void pintaFuente(Dibujante *d) { dib = d; for (size_t i = 1; i < letras.size(); i++) if (!letras[i].suyos.empty()) viste(letras[i]); }
+void pintaFuente(const std::vector<uint8_t> &b) { fuenteTtf = b; pintaFuente(ttf.abre() ? &ttf : nullptr); }
 int letraCarga(const std::string &r) {
     std::vector<uint8_t> b; size_t p; int w, h; const uint8_t *d;
     if (!xnb(r, b, p)) return 0;

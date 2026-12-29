@@ -7,11 +7,16 @@
 
 static std::vector<std::pair<std::string, std::string>> lista;  // nombre visible y archivo
 static size_t cual;
+static const char *kSistema[4] = {"Vita Bold", "Vita Regular", "Vita Narrow", "Vita Serif"};
 static std::string ajustes() { return rutaGuardar + "/mods.ini"; }
 static void aplica() {
-    std::vector<uint8_t> b;
-    if (cual && (!leeArchivo(lista[cual].second, b) || b.size() > 2 * 1024 * 1024)) { anota("AVISO: no se puede usar la letra %s", lista[cual].second.c_str()); b.clear(); }
-    const int32_t t = plataformaMicros(); pintaFuente(b);
+    const int32_t t = plataformaMicros(); const std::string &r = lista[cual].second;
+    if (r.size() == 1) pintaFuente(plataformaLetraSistema(r[0] - '0'));   // las del sistema van como "0".."3"
+    else {
+        std::vector<uint8_t> b;
+        if (cual && (!leeArchivo(r, b) || b.size() > 2 * 1024 * 1024)) { anota("AVISO: no se puede usar la letra %s", r.c_str()); b.clear(); }
+        pintaFuente(b);
+    }
     anota("letra: %s, %.0f ms", lista[cual].first.c_str(), (plataformaMicros() - t) / 1000.0);
 }
 static void mete(const std::string &carpeta, const std::string &n) {
@@ -19,6 +24,7 @@ static void mete(const std::string &carpeta, const std::string &n) {
 }
 void fuentesInicia(const std::string &propias) {
     lista = {{"Original", ""}};
+    for (int i = 0; i < 4; i++) if (plataformaLetraSistema(i)) lista.push_back({kSistema[i], std::string(1, (char)('0' + i))});
     for (const char *n : {"Audiowide", "Bitcount_Double", "Handjet", "Jersey_10", "Jersey_15", "Micro_5", "Orbitron", "Pixelify_Sans", "Press_Start_2P", "Quantico", "Share_Tech_Mono", "Silkscreen", "Tiny5", "VT323", "Workbench"}) mete(propias, std::string(n) + ".ttf");
     std::vector<std::string> suyas; plataformaLista(rutaDatos + "/fuentes", suyas); std::sort(suyas.begin(), suyas.end());
     for (auto &n : suyas) if (n.size() > 4 && (n.compare(n.size() - 4, 4, ".ttf") == 0 || n.compare(n.size() - 4, 4, ".TTF") == 0)) mete(rutaDatos + "/fuentes", n);

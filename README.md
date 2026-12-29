@@ -24,7 +24,7 @@ Visto en una consola real a 444/222 (el juego lo pide solo; 500 solo con plugin)
 Los del mando original con sus nombres en la Vita; L cambia al arma anterior, R abre la rueda y los márgenes táctiles eligen arma.
 
 ## MODS
-En **Options → MODS - Font** se cambia la letra: la original, 15 incluidas (licencia OFL, en `third_party/fuentes`) y las `.ttf` que dejes en `ux0:data/trashtv/fuentes/`.
+En **Options → MODS - Font** se cambia la letra: la original, cuatro de la propia Vita, 15 incluidas (licencia OFL, en `third_party/fuentes`) y las `.ttf` que dejes en `ux0:data/trashtv/fuentes/`.
 
 ## Desarrollo
 `tools/compila.sh pc|vita|todo|personal` · paquete público: `pwsh tools/haz_publico.ps1` (solo lo que está en git).

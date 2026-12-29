@@ -25,7 +25,7 @@ set_source_files_properties(${SRC} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wn
 set_source_files_properties(${CMAKE_SOURCE_DIR}/work/atajos/humo.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math;-Wall;-Wextra")
 target_link_options(trashtv PRIVATE -Wl,--gc-sections -Wl,--defsym=__sce_headroom=0x4000)
 target_link_libraries(trashtv vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub SceKernelDmacMgr_stub
-  SceCommonDialog_stub SceGxm_stub SceDisplay_stub SceSysmodule_stub SceAppMgr_stub SceAppUtil_stub SceCtrl_stub SceTouch_stub ScePower_stub SceAudio_stub z SceLibKernel_stub pthread m c)
+  SceCommonDialog_stub SceGxm_stub SceDisplay_stub SceSysmodule_stub SceAppMgr_stub ScePvf_stub SceAppUtil_stub SceCtrl_stub SceTouch_stub ScePower_stub SceAudio_stub z SceLibKernel_stub pthread m c)
 vita_create_self(eboot.bin trashtv UNSAFE)
 file(WRITE ${CMAKE_BINARY_DIR}/pruebas.txt "VPK de pruebas\n")
 # Dos VPK con el mismo programa: el de jugar no mira ningun archivo de prueba. vita_create_vpk suma opciones: hay que vaciarlas.

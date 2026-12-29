@@ -37,7 +37,14 @@ int efectoParam(int e, const std::string &n);
 void efectoPon(int e, int p, int i, const float *v, int n);
 
 int letraCarga(const std::string &r);
+// De donde salen los dibujos de otra letra. Unidades propias, con la y hacia arriba desde la linea base.
+struct Dibujante {
+    virtual bool caja(uint16_t c, float b[4]) = 0;   // izquierda, abajo, derecha, arriba; false: no tiene el signo
+    virtual bool dibuja(uint16_t c, float ex, float ey, std::vector<uint8_t> &a, int &w, int &h) = 0;  // 8 bits; ex, ey: puntos por unidad
+    virtual ~Dibujante() {}
+};
 void pintaFuente(const std::vector<uint8_t> &ttf);  // vacio: la del juego
+void pintaFuente(Dibujante *d);
 int letraAlto(int f);
 void letraMide(int f, const uint16_t *s, int n, int alto, float *m);
 void letraPinta(int l, int f, const uint16_t *s, int n, int alto, float x, float y, uint32_t c, float giro, float ox, float oy, float ex, float ey);
