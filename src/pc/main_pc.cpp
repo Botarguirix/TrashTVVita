@@ -47,6 +47,24 @@ using Reloj = std::chrono::steady_clock;
 static Reloj::time_point t0, t1, t2; static double sLog, sPin, mLog, mPin; static int nCua;
 static double ms(Reloj::time_point a, Reloj::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); }
 int32_t plataformaMilis() { return azar >= 0 ? azar + cuadro * 16 : (int32_t)SDL_GetTicks(); }
+static int recorre; static bool todos; static std::map<std::pair<int, int>, int> cruzadas; static std::set<int> visitados;
+// --recorre N: cada N cuadros cruza una salida del nivel (la menos usada; las que llevan a un nivel sin visitar, primero).
+static void pasea() {
+    if (!recorre || cuadro % recorre) return;
+    int nivel, d[16]; int k = std::min(16, salida_juego(-1, &nivel, d, 16)); if (!nivel) return;
+    visitados.insert(nivel);
+    if (!k) {  // se acaba de otra forma (grua, tele, jefe): se salta al primero sin visitar
+        int s = 1; while (s <= 73 && (visitados.count(s) || s == 2 || s == 30 || s == 32 || s == 34 || s == 49 || s == 69)) s++;
+        if (s > 73) { if (!todos) anota("recorre: visitados todos"); todos = true; s = 22; }
+        anota("recorre: cuadro %d, el nivel %d no tiene salida directa, salto al %d (%d niveles vistos)", cuadro, nivel, s, (int)visitados.size());
+        visitados.insert(s); salta_juego(s); return;
+    }
+    int mejor = 0, coste = 1 << 30;
+    for (int i = 0; i < k; i++) { const int c = cruzadas[{nivel, d[i]}] * 2 + (visitados.count(d[i]) ? 1 : 0); if (c < coste) { coste = c; mejor = i; } }
+    cruzadas[{nivel, d[mejor]}]++;
+    anota("recorre: cuadro %d, del %d al %d (de %d salidas, %d niveles vistos, monton %.1f MiB, imagenes %.1f)", cuadro, nivel, d[mejor], k, (int)visitados.size(), memoria.bytes / 1048576.0, pintaBytes());
+    salida_juego(mejor, &nivel, d, 16);
+}
 int plataformaEmpieza() {
     cuadro++; if (cuadro > hasta) return -1;
     SDL_Event e; while (SDL_PollEvent(&e)) if (e.type == SDL_QUIT) return -1;
@@ -58,6 +76,7 @@ int plataformaEmpieza() {
             {SDL_SCANCODE_Z, 0x1000}, {SDL_SCANCODE_X, 0x2000}, {SDL_SCANCODE_C, 0x4000}, {SDL_SCANCODE_V, 0x8000}, {SDL_SCANCODE_A, 0x100}, {SDL_SCANCODE_S, 0x200}};
         for (auto &x : t) if (k[x[0]]) b |= x[1];
     }
+    pasea();
     mandos[0].botones = b & 0xffff; mandos[0].ejes[5] = b & 0x400000 ? 1.f : 0.f; mandos[0].ejes[4] = b & 0x800000 ? 1.f : 0.f;
     t0 = Reloj::now(); mide = perfil; return 1;
 }
@@ -141,6 +160,7 @@ int main(int n, char **v) {
         else if (o == "--volcar") volcar = atoi(a);
         else if (o == "--medir") medir = atoi(a);
         else if (o == "--nivel") nivel_prueba = atoi(a);
+        else if (o == "--recorre") recorre = atoi(a);
         else if (o == "--registro") registro = fopen(a, "w");
         else { printf("opcion rara: %s\n", o.c_str()); return 1; }
     }

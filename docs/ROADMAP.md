@@ -24,7 +24,7 @@
 - 🟨 **Prueba temprana en consola** de velocidad y memoria: hecha a 333/111; falta a 500/222
 
 ## 3. Juego completo (Vita3K)
-- 🖥️ Los 73 niveles abiertos uno a uno en PC · ⬜ completados (solo el primero)
+- 🖥️ Los 73 niveles abiertos uno a uno en PC · 🖥️ los 67 jugables encadenados en una sesión · ⬜ completados (solo el primero)
 - ⬜ Todas las armas, enemigos, jefe y final
 - 🖥️ Animaciones de tutorial
 - ⬜ Partida completa de principio a fin

@@ -1394,6 +1394,9 @@ def main():
     for k, v in tr.met.items():
         if k[1].tipo.completo == 'RobotGame.Level' and k[1].nombre == 'loadSelectedLevel':
             v[2] = v[2].replace('{', '{ if (nivel_prueba) { a1 = nivel_prueba; nivel_prueba = 0; }', 1)
+        elif k[1].tipo.completo == 'RobotGame.ButtonOnOffWall' and k[1].nombre == 'resetRoomObject':
+            # Fallo del original (nivel 21): el muro hecho con un objeto no tiene boton; al reiniciar, la partida quedaba a medio reponer.
+            v[2], hechos = re.subn(r's2o = nn\(s0o\);(\s*)(\(\(void \(\*\)[^\n]*;)', r'if (s0o) { s2o = s0o;\1\2 }', v[2]); assert hechos == 1
         elif k[1].tipo.completo == 'RobotGame.SpecialRenderAnimationBubble' and k[1].nombre == 'draw':
             # Las teles que ensenan cada arma: el original relee el fotograma entero en cada cuadro solo para dar con un punto negro al azar.
             c, n = v[2].replace('{', '{ Obj *foto = 0; int fotoN = 0;', 1), []
@@ -1469,7 +1472,20 @@ def main():
     if (s) { const std::string t = texto_de(s); for (auto &x : n) if (t == x[0]) return cad_de(x[1]); }
     return s;
 }'''
-    tr.puentes = [armas, donde, boton, 'int nivel_prueba;', 'int arma_tactil = -1;', 'void entrada_juego(Obj *args) { %s(args); }' % tr.met[(t, ent, ())][0]]
+    # Pruebas: que salidas tiene el nivel y cruzar una (llama a lo mismo que al tocarla).
+    sale = next(v[0] for k, v in tr.met.items() if k[1].tipo.completo == 'RobotGame.TriggerChangeLevel' and k[1].nombre == 'toTrigger')  # las dos variantes hacen lo mismo y no miran el argumento
+    salidas = '''int salida_juego(int cruza, int *nivel, int *destinos, int max) {
+    *nivel = 0; if (!%s) return 0; O_RobotGame_Level *n = (O_RobotGame_Level *)%s; *nivel = n->f_levelNumber;
+    O_System_Collections_Generic_List_1_RobotGame_Trigger *l = (O_System_Collections_Generic_List_1_RobotGame_Trigger *)n->f_triggers; if (!l) return 0;
+    int c = 0; for (int i = 0; i < l->f_n; i++) { Obj *o = elem<Obj *>(l->f_v, i); if (!o || !asignable(o->k, &K_RobotGame_TriggerChangeLevel)) continue;
+        if (c < max) destinos[c] = ((O_RobotGame_TriggerChangeLevel *)o)->f_levelToLoad;
+        if (c++ == cruza) { %s(o, 0, 0); return c; }
+    }
+    return c;
+}''' % (nivel, nivel, sale)
+    carga, borra = (next(v[0] for k, v in tr.met.items() if k[1].tipo.completo == 'RobotGame.Level' and k[1].nombre == n) for n in ('loadSelectedLevel', 'reset'))
+    salidas += '\nvoid salta_juego(int k) { if (!%s) return; %s(%s); %s(%s, k); }' % (nivel, borra, nivel, carga, nivel)
+    tr.puentes = [salidas, armas, donde, boton, 'int nivel_prueba;', 'int arma_tactil = -1;', 'void entrada_juego(Obj *args) { %s(args); }' % tr.met[(t, ent, ())][0]]
     tr.emite(a.salida, a.partes)
     ju = sum(k[1].tipo.asm.nombre == 'TrashTV' for k in tr.met)
     print('traducidos %d metodos (%d del juego), %d clases, %d textos; %.1f s' % (len(tr.met), ju, len(tr.clases), len(tr.lit_l), time.time() - t0))

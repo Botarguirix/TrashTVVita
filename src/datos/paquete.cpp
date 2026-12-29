@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <mutex>
 
 #include "rt/plataforma.h"
 
@@ -26,46 +27,41 @@ bool paqueteAbre(const std::string &r) {
 }
 bool paqueteHay() { return archivo; }
 static size_t desde(const std::string &s) { return std::lower_bound(todas.begin(), todas.end(), s, [](const Entrada &e, const std::string &x) { return e.nombre < x; }) - todas.begin(); }
-// Los videos de las teles son cientos de fotogramas sueltos que el juego pide en orden, dos por cuadro: un hilo trae los siguientes de una vez.
-static struct Adelanto { uint64_t de = 0, a = 0; uint32_t uso = 0; std::vector<uint8_t> b; } adel[3];
-static std::atomic<int> encargo{-1}; static bool conHilo; static uint32_t usosAdel;  // el trozo encargado es del hilo hasta que vuelve a -1; los demas, del juego
+// Los videos de las teles son cientos de fotogramas sueltos que el juego pide en orden, uno o dos por cuadro: un hilo trae los
+// siguientes por delante, en lecturas cortas. El juego solo espera (como mucho una lectura) si le alcanza. Dentro de datos.pak no
+// estan seguidos: se juntan los vecinos en una lectura solo cuando apenas sobra nada entre ellos.
+constexpr size_t kDel = 48;
+static std::vector<uint8_t> cola[kDel]; static std::mutex cierraCola; static size_t primero, ultimo; static bool conHilo, sinHilo;
+static std::atomic<uint32_t> pedido{0}, hecho{0}; static std::atomic<size_t> cab{0}, listo{0}; static std::atomic<bool> roto{false};
 static void hiloAdelanto() {
-    Trozos *t = abreTrozos(ruta);
+    Trozos *t = abreTrozos(ruta); uint32_t g = 0; size_t i = 0, fin = 0; std::vector<uint8_t> b;
     for (;;) {
-        const int k = encargo.load(std::memory_order_acquire); if (k < 0) { plataformaDuerme(2000); continue; }
-        Adelanto &x = adel[k]; x.b.resize((size_t)(x.a - x.de)); if (!t || !leeTrozo(t, x.de, x.b.data(), x.b.size())) x.de = x.a = 0;
-        encargo.store(-1, std::memory_order_release);
+        if (pedido.load() != g) { std::lock_guard<std::mutex> c(cierraCola); g = pedido.load(); i = primero; fin = ultimo; listo = i; hecho = g; }
+        const size_t tope = std::min(fin, cab.load() + kDel); if (i >= tope) { plataformaDuerme(2000); continue; }
+        uint64_t a = todas[i].pos, z = a + todas[i].n, util = todas[i].n; size_t m = i + 1;
+        for (; m < tope && m < i + 6; m++) { const Entrada &e = todas[m]; const uint64_t x = std::min(a, e.pos), y = std::max(z, e.pos + e.n); if (y - x > (util + e.n) * 5 / 4) break; a = x; z = y; util += e.n; }
+        b.resize((size_t)(z - a)); if (!t || !leeTrozo(t, a, b.data(), b.size())) { roto = true; fin = i; continue; }
+        for (; i < m; i++) { const uint8_t *d = b.data() + (size_t)(todas[i].pos - a); cola[i % kDel].assign(d, d + todas[i].n); }
+        listo = i;
     }
 }
-static bool adelantado(const Entrada &e, std::vector<uint8_t> &b) {
-    for (int k = 0; k < 3; k++) {
-        Adelanto &x = adel[k]; const bool suyo = encargo.load(std::memory_order_acquire) == k; if (e.pos < x.de || e.pos + e.n > x.a) continue;
-        if (suyo) { while (encargo.load(std::memory_order_acquire) == k) plataformaDuerme(300); if (e.pos < x.de || e.pos + e.n > x.a) return false; }
-        x.uso = ++usosAdel; b.assign(x.b.begin() + (size_t)(e.pos - x.de), x.b.begin() + (size_t)(e.pos - x.de) + e.n); return true;
-    }
-    return false;
+static bool adelantado(size_t i, std::vector<uint8_t> &b) {
+    if (!conHilo || roto || i < cab.load() || i >= cab.load() + kDel || i >= ultimo) return false;
+    cab = i;  // lo anterior ya se puede pisar
+    while (hecho.load() != pedido.load() || listo.load() <= i) { if (roto) return false; plataformaDuerme(300); }
+    b.swap(cola[i % kDel]); cab = i + 1; return b.size() == todas[i].n;
 }
-static void adelanta(const std::string &s) {
-    size_t f = s.rfind('.'), i = f; if (f == std::string::npos) return;
-    while (i > 0 && isdigit((unsigned char)s[i - 1])) i--;
-    if (i == f || f - i > 6) return;
-    const int num = atoi(s.c_str() + i); const std::string pre = s.substr(0, i), fin = s.substr(f); if (encargo.load(std::memory_order_acquire) != -1) return;
-    uint64_t de = 0, a = 0;
-    for (int k = 1; k <= 24; k++) {
-        char c[16]; snprintf(c, sizeof c, "%0*d", (int)(f - i), num + k); const std::string q = pre + c + fin; const size_t j = desde(q); if (j >= todas.size() || todas[j].nombre != q) break;
-        const Entrada &e = todas[j]; const uint64_t z = e.pos + e.n; bool ya = false; for (auto &x : adel) ya |= e.pos >= x.de && z <= x.a;
-        if (!a) { if (ya) continue; de = e.pos; a = z; continue; }
-        if (std::max(a, z) - std::min(de, e.pos) > 1300 * 1024) break;
-        de = std::min(de, e.pos); a = std::max(a, z);
-    }
-    if (!a) return;
-    int v = 0; for (int k = 1; k < 3; k++) if (adel[k].uso < adel[v].uso) v = k;
-    adel[v].de = de; adel[v].a = a; adel[v].uso = ++usosAdel; encargo.store(v, std::memory_order_release);
-    if (!conHilo) { conHilo = true; if (!plataformaHilo(hiloAdelanto)) { adel[v].de = adel[v].a = 0; encargo = -2; } }  // sin hilo se lee como siempre
+// El juego ha pedido algo que no estaba: se empieza a traer lo que viene detras en la misma carpeta.
+static void adelanta(size_t i) {
+    const size_t corte = todas[i].nombre.rfind('/') + 1; size_t j = i + 1;
+    while (j < todas.size() && !todas[j].nombre.compare(0, corte, todas[i].nombre, 0, corte)) j++;
+    if (sinHilo || j == i + 1) return;
+    { std::lock_guard<std::mutex> c(cierraCola); primero = i + 1; ultimo = j; cab = i + 1; pedido++; }
+    if (!conHilo) { conHilo = plataformaHilo(hiloAdelanto); sinHilo = !conHilo; }  // sin hilo se lee como siempre
 }
 bool paqueteLee(const std::string &nombre, std::vector<uint8_t> &b) {
     const std::string s = limpio(nombre); const size_t i = desde(s); if (i >= todas.size() || todas[i].nombre != s) return false;
-    if (s.compare(0, 15, "content/videos/") == 0) { const bool ya = adelantado(todas[i], b); adelanta(s); if (ya) return true; }
+    if (s.compare(0, 15, "content/videos/") == 0) { if (adelantado(i, b)) return true; adelanta(i); }
     b.resize(todas[i].n); return leeTrozo(archivo, todas[i].pos, b.data(), b.size());
 }
 bool paqueteExiste(const std::string &nombre) {
