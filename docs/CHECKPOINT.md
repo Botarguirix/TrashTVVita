@@ -52,6 +52,7 @@
 ## Dónde quedó (29-12-2026)
 - **Estado:** la versión de jugar instalada en la .74 lleva el arreglo del sonido y la carga adelantada; código subido a GitHub y zip público rehecho. No hay release publicada. Consolas .74/.67 sueltas, sin reservas.
 - **Probado en la .74 (444/222):** los 67 niveles unos 15 s cada uno; la entrada desde el menú con la carga adelantada (nivel 13). El usuario aún no ha revisado ni escuchado esta versión.
-- **Para la v1.0 falta:** partida completa del usuario (armas, enemigos, jefe, final); que mire burbuja, LiveArea y sonido; probar el paquete desde cero en otro PC (incluida la variante con la vitaGL del SDK); número de versión (00.01); README anticuado; licencia; decidir dos jugadores y dónde publicar (revisar antes el historial).
+- **Para la v1.0 falta:** partida completa del usuario (armas, enemigos, jefe, final); que mire burbuja, LiveArea y sonido; probar la herramienta en otro PC; elegir licencia; decidir dos jugadores y dónde publicar.
+- **Hecho para la 1.0 🖥️ (29-12-2026):** versión 01.00; README al día; desde una copia limpia del zip (mismo PC) la herramienta crea VPK y datos en 4,5 min, los datos con el mismo contenido que los propios, y el VPK (vitaGL del SDK, portada neutra) llega al menú en Vita3K. Historial del repo: solo código propio, letras OFL e imágenes neutras, autor con correo anónimo de GitHub.
 - **Ojo:** las versiones de pruebas y de jugar comparten la partida guardada (`ux0:data/trashtv/partida`); las mediciones pueden haberla cambiado (sin comprobar).
-- **Siguiente paso:** pendiente de respuesta del usuario: ¿empezar con los detalles de la 1.0 mientras juega la partida?
+- **Siguiente paso:** el usuario juega la partida completa en la .74; falta que elija licencia.
