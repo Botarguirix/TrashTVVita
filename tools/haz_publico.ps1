@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'; $raiz = Split-Path $PSScriptRoot; Set-Location 
 New-Item -ItemType Directory -Force build\publico | Out-Null
 if (Test-Path work\atajos\humo.cpp) { python tools\candado.py comprueba; if ($LASTEXITCODE) { throw 'atajos.candado no esta al dia' } }
 $z = 'build\publico\TrashTVVita-convertidor.zip'
-git archive --format=zip -o $z HEAD CONVERTIR.bat CMakeLists.txt README.md atajos.candado src tools third_party sce_sys
+git archive --format=zip -o $z HEAD CONVERTIR.bat CMakeLists.txt README.md LICENSE atajos.candado src tools third_party sce_sys
 if ($LASTEXITCODE) { throw 'git archive ha fallado' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $dentro = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $z))

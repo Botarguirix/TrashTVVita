@@ -35,3 +35,6 @@ En **Options → MODS - Font** se cambia la letra: la original, cuatro de la pro
 `tools/compila.sh pc|vita|todo|personal` · paquete público: `pwsh tools/haz_publico.ps1` (solo lo que está en git).
 `tools/traductor` pasa la lógica de C# a C++; `src/cs` sustituye a XNA; `src/rt`, `src/grafica`, `src/datos`, `src/audio`, `src/vita`, `src/pc` son el programa; `src/convierte` crea `datos.pak`.
 Estado en `docs/CHECKPOINT.md` y plan en `docs/ROADMAP.md`.
+
+## Licencia
+El código propio de este repositorio es MIT (ver `LICENSE`). No cubre Trash TV, que es de sus autores, ni lo que la herramienta crea a partir del juego. `third_party/` conserva sus licencias.
