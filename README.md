@@ -23,7 +23,7 @@ Visto en una consola real a 444/222 (el juego lo pide solo y gasta más batería
 - Al entrar desde el menú, la primera vez hay una parada de casi 2 segundos. Desde el siguiente arranque los dibujos se traen con la barra de carga (arrancar tarda 1 segundo más).
 - El VPK que saca la herramienta usa la vitaGL de tu VitaSDK, así que al arrancar sale su logo, y lleva una burbuja y una portada sencillas, sin arte del juego.
 
-**Sin probar:** completar el juego, dos jugadores (no hay pantalla partida) y una sesión larga.
+**Sin probar:** completar el juego y una sesión larga.
 
 ## Controles
 Los del mando original con sus nombres en la Vita; L cambia al arma anterior, R abre la rueda y los márgenes táctiles eligen arma.

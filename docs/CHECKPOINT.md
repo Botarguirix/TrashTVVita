@@ -23,7 +23,7 @@
 - **Humo:** era el 85–90 % de la lógica. `work/atajos/humo.cpp` (privado: reescribe código del juego, regla 35; sin él se compila con el humo original) calcula solo lo que se ve; con humo a propósito, la foto es igual (diferencia máxima 1 de 255) en el nivel 9.
 - **Teles que enseñan cada arma (niveles 7, 8, 10, 46, 66, 71):** el original releía el fotograma del disco en cada cuadro para buscar un punto negro. Ahora se apunta al cargarlo. La misma imagen pedida dos veces se guarda una (nivel 46: de 96,5 a 66 MiB).
 - **Nieve al cambiar de nivel:** solo llenaba una franja; la misma imagen iba en dos unidades con modos distintos. Arreglado en `loteAcaba`.
-- **Niveles (PC):** 67 abren sin errores. 2 está vacío en el original; 30, 32, 34 y 49 son «el otro mundo» de otro nivel y 69 es de dos jugadores: no se cargan sueltos. Abrir no es completar: solo se ha completado el primero (8), con guardado y paso al centro (22).
+- **Niveles (PC):** 67 abren sin errores. 2 está vacío en el original; 30, 32, 34 y 49 son «el otro mundo» de otro nivel y 69 es un resto de dos jugadores: no se cargan sueltos. Abrir no es completar: solo se ha completado el primero (8), con guardado y paso al centro (22).
 - **Vita3K calca al PC 🖥️:** con `azar 7` y las mismas pulsaciones, el primer nivel entero (New Game → centro, 5390 cuadros) da las mismas posiciones, guarda igual y las 9 fotos comparadas difieren 0,1 de 255 de media. El VPK de jugar arranca.
 - **Táctil 🖥️:** en los márgenes salen las armas que se tienen, con la elegida iluminada. Visto en Vita3K.
 - **Pantalla fija (regla 38 de VitaComun):** los menús ya no tienen nada de pantalla ni de teclado, y lo que diga el archivo de opciones se ignora (probado con uno de 1920×1080: sale igual y se corrige al guardar). Son arreglos sobre el código traducido, en `traduce.py` (`Game1`, `OptionsMenuScreen`, `CustomKeysMenu`).
@@ -33,7 +33,8 @@
 - **Se compila y prueba:** `bash tools/compila.sh pc|vita|todo` · convertir: `build/pc/convierte.exe "<carpeta del juego>" build/datos.pak` · Vita3K: `pwsh tools/vita3k.ps1 -Prueba <archivo>` · PC: `tools/prueba_pc.sh` y `tools/niveles.sh <salida> <cuadros> <niveles…>` · dónde se va el tiempo: `--perfil` y `tools/perfil.py`.
 - **Pruebas en la consola virtual** (`prueba.txt`, solo VPK de pruebas): `nivel N`, `azar N` (partida repetible, igual que `--azar` en PC), `fotos a b c`, `toque cuadro x y`, `volcar N`, `banco`, o `cuadro botones(hex) duración`.
 - **Datos:** 1,2 GB → 265 MB (`datos.pak`, 101 de sonido).
-- **Sin hacer:** pantalla partida (dos jugadores), completar los demás niveles.
+- **Sin hacer:** completar los demás niveles.
+- **El juego es de un jugador** (comprobado el 29-12-2026): el menú solo pone Continue, New Game, Options y Exit. «Co-op», «VS» y la pantalla partida son restos del código que nunca se muestran (`Global.disableSplitScreen`, las entradas no se añaden en `MainMenuScreen`).
 - **Riesgos para 60 fps:** entrar a un nivel deja un cuadro largo (0,3 a 21 s en Vita3K). Los 6 primeros segundos de los niveles con tele cargan un fotograma por cuadro. Vita3K no vale para medir: hace falta la prueba temprana en consola.
 - **Bordes de colores del nivel 22:** no es un fallo; el original insinúa así «el otro mundo» si se lleva el mando de la tele.
 - **Lección para todos (falta pasarla a `_VitaComun`, que no se puede tocar sin permiso):** en Vita3K, si lo primero que se pinta con vitaGL es la pantalla, los lienzos ya no reciben nada y se pierde lo siguiente. Arreglo: antes de nada, limpiar un lienzo de 16x16 y después las tres limpiezas de pantalla. Probado con `banco`; en consola, sin comprobar.
@@ -52,7 +53,7 @@
 ## Dónde quedó (29-12-2026)
 - **Estado:** la versión de jugar instalada en la .74 lleva el arreglo del sonido y la carga adelantada; código subido a GitHub y zip público rehecho. No hay release publicada. Consolas .74/.67 sueltas, sin reservas.
 - **Probado en la .74 (444/222):** los 67 niveles unos 15 s cada uno; la entrada desde el menú con la carga adelantada (nivel 13). El usuario aún no ha revisado ni escuchado esta versión.
-- **Para la v1.0 falta:** partida completa del usuario (armas, enemigos, jefe, final); que mire burbuja, LiveArea y sonido; probar la herramienta en otro PC; elegir licencia; decidir dos jugadores y dónde publicar.
+- **Para la v1.0 falta:** partida completa del usuario (armas, enemigos, jefe, final); que mire burbuja, LiveArea y sonido; probar la herramienta en otro PC; elegir licencia; decidir dónde publicar.
 - **Hecho para la 1.0 🖥️ (29-12-2026):** versión 01.00; README al día; desde una copia limpia del zip (mismo PC) la herramienta crea VPK y datos en 4,5 min, los datos con el mismo contenido que los propios, y el VPK (vitaGL del SDK, portada neutra) llega al menú en Vita3K. Historial del repo: solo código propio, letras OFL e imágenes neutras, autor con correo anónimo de GitHub.
 - **Ojo:** las versiones de pruebas y de jugar comparten la partida guardada (`ux0:data/trashtv/partida`); las mediciones pueden haberla cambiado (sin comprobar).
 - **Siguiente paso:** el usuario juega la partida completa en la .74; falta que elija licencia.

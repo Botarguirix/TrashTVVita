@@ -18,7 +18,7 @@
 ## 2. Primera partida (Vita3K)
 - 🖥️ Menú y niveles 9, 10 y 22 · primer nivel completo
 - 🖥️ Mover, saltar, disparar, R (rueda) y L (arma anterior) · 🖥️ coger objetos y táctil
-- 🖥️ Los 13 efectos traducidos; vistos solo algunos · ⬜ ver el resto · ⬜ pantalla partida
+- 🖥️ Los 13 efectos traducidos; vistos solo algunos · ⬜ ver el resto
 - 🖥️ Sonido y música
 - 🖥️ Guardado, opciones y segundo arranque
 - 🟨 **Prueba temprana en consola** de velocidad y memoria: hecha a 333/111 y 444/222; a 500 falta
@@ -40,7 +40,7 @@
 - 🖥️ Herramienta de VPK personal y README al día (reglas 35 y 36 de VitaComun). El VPK lleva lógica traducida: **no se publica**; la release lleva solo la herramienta
 
 ## Decisiones pendientes
-- Cooperativo: si se incluye y cómo. Ojo: con mando, el original no asigna botón a «suicidarse» (solo se usa con dos jugadores).
+- Ninguna sobre dos jugadores: el juego publicado es de un jugador.
 
 ## Cambios respecto al original
 - L cambia al arma anterior: con mando, el original no le daba botón.
