@@ -12,6 +12,9 @@ struct CabImagen { uint32_t magia, w, h, a, b, pw, ph, tipo, n; };
 
 bool paqueteAbre(const std::string &r);
 bool paqueteHay();
+// Trae de antemano esos archivos (hasta "tope" octetos); cada uno se entrega una vez desde la memoria.
+void paqueteAdelanta(const std::vector<std::string> &nombres, size_t tope, uint32_t &previsto, void (*avanza)(uint32_t octetos));
+std::vector<std::string> paqueteApuntados();                           // dibujos y niveles pedidos desde la llamada anterior
 extern void (*paqueteAlLeer)(uint32_t octetos);                       // para la barra de carga
 bool paqueteLee(const std::string &nombre, std::vector<uint8_t> &b);    // el nombre, con cualquier mezcla de barras y mayusculas
 bool paqueteExiste(const std::string &nombre);                          // archivo o carpeta

@@ -59,10 +59,32 @@ static void adelanta(size_t i) {
     { std::lock_guard<std::mutex> c(cierraCola); primero = i + 1; ultimo = j; cab = i + 1; pedido++; }
     if (!conHilo) { conHilo = plataformaHilo(hiloAdelanto); sinHilo = !conHilo; }  // sin hilo se lee como siempre
 }
+// Al entrar en la primera partida el juego pide cientos de dibujos sueltos y la tarjeta tardaba 1,6 s: se traen antes, juntando los
+// vecinos, y cada uno se suelta al usarse. Cuales son lo apunta el propio juego (paqueteApuntados).
+static std::vector<std::vector<uint8_t>> traidos; static std::vector<std::string> apuntados;
+void paqueteAdelanta(const std::vector<std::string> &nombres, size_t tope, uint32_t &previsto, void (*avanza)(uint32_t)) {
+    std::vector<size_t> v;
+    for (const std::string &s : nombres) { const size_t i = desde(s); if (i < todas.size() && todas[i].nombre == s && todas[i].n <= tope) { v.push_back(i); tope -= todas[i].n; previsto += todas[i].n; } }
+    std::sort(v.begin(), v.end(), [](size_t x, size_t y) { return todas[x].pos < todas[y].pos; }); v.erase(std::unique(v.begin(), v.end()), v.end());
+    traidos.resize(todas.size()); std::vector<uint8_t> b;
+    for (size_t k = 0; k < v.size();) {
+        const uint64_t a = todas[v[k]].pos; uint64_t fin = a + todas[v[k]].n; size_t m = k + 1;
+        for (; m < v.size(); m++) { const Entrada &e = todas[v[m]]; if (e.pos - fin > 32 * 1024 || e.pos + e.n - a > 1024 * 1024) break; fin = e.pos + e.n; }
+        b.resize((size_t)(fin - a)); if (!leeTrozo(archivo, a, b.data(), b.size())) return;
+        uint32_t util = 0;
+        for (; k < m; k++) { const uint8_t *d = b.data() + (size_t)(todas[v[k]].pos - a); traidos[v[k]].assign(d, d + todas[v[k]].n); util += todas[v[k]].n; }
+        if (avanza) avanza(util);
+    }
+}
+std::vector<std::string> paqueteApuntados() { std::vector<std::string> v; v.swap(apuntados); return v; }
 void (*paqueteAlLeer)(uint32_t) = nullptr;
 bool paqueteLee(const std::string &nombre, std::vector<uint8_t> &b) {
     const std::string s = limpio(nombre); const size_t i = desde(s); if (i >= todas.size() || todas[i].nombre != s) return false;
     if (s.compare(0, 15, "content/videos/") == 0) { if (adelantado(i, b)) return true; adelanta(i); }
+    if (s.compare(0, 15, "content/videos/") && s.compare(0, 14, "content/audio/")) {
+        apuntados.push_back(s);
+        if (i < traidos.size() && !traidos[i].empty()) { b.swap(traidos[i]); std::vector<uint8_t>().swap(traidos[i]); return true; }
+    }
     b.resize(todas[i].n); if (paqueteAlLeer) paqueteAlLeer(todas[i].n); return leeTrozo(archivo, todas[i].pos, b.data(), b.size());
 }
 bool paqueteExiste(const std::string &nombre) {

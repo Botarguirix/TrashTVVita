@@ -144,6 +144,7 @@ static int deFondo(SceSize, void *a) { (*(void (**)())a)(); return 0; }
 bool plataformaHilo(void (*f)()) { const SceUID h = sceKernelCreateThread("fondo", deFondo, 0xa8, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr); return h >= 0 && sceKernelStartThread(h, sizeof f, &f) >= 0; }
 int32_t plataformaMicros() { return (int32_t)sceKernelGetProcessTimeWide(); }
 static void cargaTermina();
+static void apuntaPrecarga();
 int plataformaEmpieza() { cargaTermina(); cuadro++; leeMando(); t0 = ya(); if (!ini) { ini = t0; ultimo = sceDisplayGetVcount(); } return 1; }  // un paso por cuadro: 60 exactos
 static double enMs() { return ya() / 1000.0; }
 void plataformaMitad() { if (std::find(medir.begin(), medir.end(), cuadro) != medir.end()) pintaMide(20, enMs); t1 = ya(); pintaVuelca(cuadro == volcar ? BASE "/fotos" : ""); }
@@ -151,6 +152,7 @@ void plataformaAcaba() {
     const SceUInt64 t2 = ya(), l = t1 - t0, p = t2 - t1; sLog += l; sPin += p; mLog = std::max(mLog, l); mPin = std::max(mPin, p);
     if (std::find(fotos.begin(), fotos.end(), cuadro) != fotos.end()) { anota("donde %d: %s", cuadro, donde_juego().c_str()); std::vector<uint8_t> f; pintaFoto(f); char r[80]; snprintf(r, sizeof r, BASE "/fotos/f%05d.png", cuadro); if (!guardaPng(r, f.data(), 960, 544)) anota("no se pudo guardar %s", r); }
     const SceUInt64 e = ya(); vglSwapBuffers(GL_FALSE); if (sceDisplayGetVcount() == ultimo) sceDisplayWaitVblankStart(); sEnt += ya() - e;
+    apuntaPrecarga();
     static int dichos; if (l + p > 25000 && dichos < 60) { dichos++; anota("tiron en %d: logica %.1f, dibujo %.1f, entrega %.1f ms, %d imagenes subidas", cuadro, l / 1000.0, p / 1000.0, (ya() - e) / 1000.0, pintaCuenta.subidas); }
     const int v = sceDisplayGetVcount(); if (v - ultimo > 1) perdidos += v - ultimo - 1;
     ultimo = v; n++;
@@ -219,6 +221,7 @@ static void banco() {  // pruebas: cuanto cuesta pintar una capa entera segun el
 static GLuint portadaTex, portadaProg; static uint32_t cargaOctetos; 
 constexpr float kParteGraficos = .65f;      // en la .74, 3,1 de los 4,5 s se van en preparar los graficos
 constexpr uint32_t kOctetosCarga = 4502486;  // lo que lee el juego hasta el menu (si cambia, la barra solo va algo desajustada)
+static uint32_t cargaPrevista = kOctetosCarga;   // mas lo que se trae de antemano
 static std::vector<uint8_t> portadaPuntos; static SceUID portadaBloque = -1, portadaHilo = -1; static uint32_t *portadaPantalla; static std::atomic<bool> portadaSigue{false};
 static void cajaDirecta(int x, int y, int w, int h, uint32_t abgr) { for (int j = y; j < y + h; j++) std::fill_n(portadaPantalla + j * 960 + x, w, abgr); }
 // Mientras vitaGL arranca no se puede dibujar con ella: la barra va directa a la pantalla, desde otro hilo.
@@ -257,7 +260,7 @@ static void cargaPinta(float parte) {
     glUseProgram(prog); glBindTexture(GL_TEXTURE_2D, tex); glEnableVertexAttribArray(2);
 }
 static void cargaAvanza(uint32_t octetos) {
-    cargaOctetos += octetos; cargaPinta(kParteGraficos + (1 - kParteGraficos) * cargaOctetos / kOctetosCarga);
+    cargaOctetos += octetos; cargaPinta(kParteGraficos + (1 - kParteGraficos) * cargaOctetos / cargaPrevista);
 }
 static void cargaEmpieza() {
     portadaSigue = false; if (portadaHilo >= 0) { sceKernelWaitThreadEnd(portadaHilo, nullptr, nullptr); sceKernelDeleteThread(portadaHilo); }
@@ -274,10 +277,30 @@ static void cargaEmpieza() {
     for (int i = 0; i < 3; i++) cargaPinta(kParteGraficos);
     glFinish(); if (portadaBloque >= 0) { sceDisplayWaitVblankStart(); sceKernelFreeMemBlock(portadaBloque); portadaBloque = -1; }
 }
+// Lo que se leyo al entrar en la partida la ultima vez (precarga.txt, un nombre por linea): se trae mientras avanza la barra.
+constexpr size_t kTopeAdelanto = 24u << 20; constexpr size_t kEntradaPartida = 100;   // dibujos en un solo cuadro: solo al entrar desde el menu
+static std::string precargaHay;
+static void precarga() {
+    SceUID d = sceIoOpen(BASE "/precarga.txt", SCE_O_RDONLY, 0); if (d < 0) return;
+    char t[4096]; for (int n; (n = sceIoRead(d, t, sizeof t)) > 0 && precargaHay.size() < 256 * 1024;) precargaHay.append(t, n);
+    sceIoClose(d);
+    std::vector<std::string> v; for (size_t p = 0, q; (q = precargaHay.find('\n', p)) != std::string::npos; p = q + 1) v.push_back(precargaHay.substr(p, q - p));
+    const SceUInt64 a = sceKernelGetProcessTimeWide(); const uint32_t antes = cargaPrevista;
+    paqueteAdelanta(v, kTopeAdelanto, cargaPrevista, cargaAvanza);
+    anota("de antemano: %u dibujos, %.1f MiB en %.0f ms", (unsigned)v.size(), (cargaPrevista - antes) / 1048576.0, (sceKernelGetProcessTimeWide() - a) / 1000.0);
+}
+// Tras cada cuadro: si ha sido la entrada a la partida, se apunta lo que pidio.
+static void apuntaPrecarga() {
+    const std::vector<std::string> v = paqueteApuntados(); if (v.size() < kEntradaPartida) return;
+    std::string t; for (const std::string &s : v) t += s + '\n';
+    if (t == precargaHay) return;
+    precargaHay = t;
+    SceUID d = sceIoOpen(BASE "/precarga.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666); if (d >= 0) { sceIoWrite(d, t.data(), t.size()); sceIoClose(d); }
+}
 // Antes del primer cuadro del juego: fuera la portada.
 static void cargaTermina() {
     if (!paqueteAlLeer) return;
-    paqueteAlLeer = nullptr; anota("carga: fin, %u octetos, %.0f ms", (unsigned)cargaOctetos, sceKernelGetProcessTimeWide() / 1000.0);
+    paqueteAlLeer = nullptr; paqueteApuntados(); anota("carga: fin, %u octetos, %.0f ms", (unsigned)cargaOctetos, sceKernelGetProcessTimeWide() / 1000.0);
     cargaPinta(1); glFinish(); if (portadaProg) { glDeleteProgram(portadaProg); glDeleteTextures(1, &portadaTex); portadaProg = portadaTex = 0; }
 }
 int main() {
@@ -304,6 +327,7 @@ int main() {
     anota("grafica lista: VRAM %.1f MiB, libre %.1f", mib(vglMemTotal(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_VRAM)));
     if (prueba("prueba.txt").find("banco") != std::string::npos) banco();
     if (!paqueteAbre(BASE "/datos.pak")) { anota("ERROR: falta " BASE "/datos.pak (lo crea el convertidor en el PC)"); sceKernelDelayThread(3000000); sceKernelExitProcess(0); }
+    precarga();
     diarioAparte(); sonidoCuenta = pruebas; sonidoArranca(); alLanzar = excepcion; pintaInicia(960, 544); fuentesInicia("app0:fuentes");
     anota("programa basico listo, %.0f ms desde el inicio", ya() / 1000.0);
     entrada_juego(nuevo_arr(&K_string_arr, 0));
