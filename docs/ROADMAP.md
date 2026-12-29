@@ -35,7 +35,7 @@
 - ⬜ Sesión larga sin fugas · ⬜ Partida completa del usuario
 
 ## 5. Acabado
-- ⬜ Pantalla de carga e inicial · 🖥️ Menú MODS con fuentes (visto en la .74 por capturas) · ⬜ LiveArea
+- 🖥️ Pantalla de carga (vista en la .74 por captura) · 🖥️ Menú MODS con fuentes (visto en la .74 por capturas) · 🖥️ LiveArea (instalado en la .74, sin ver)
 - 🖥️ Convertidor, dos VPK y zip personal
 - 🖥️ Herramienta de VPK personal y README al día (reglas 35 y 36 de VitaComun). El VPK lleva lógica traducida: **no se publica**; la release lleva solo la herramienta
 

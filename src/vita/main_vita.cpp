@@ -12,6 +12,7 @@
 #include <psp2/power.h>
 #include <psp2/touch.h>
 #include <vitaGL.h>
+#include <zlib.h>
 
 #include <algorithm>
 #include <atomic>
@@ -213,6 +214,26 @@ static void banco() {  // pruebas: cuanto cuesta pintar una capa entera segun el
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glBindTexture(GL_TEXTURE_2D, 0);
 }
+// La portada mientras se carga (app0:carga.dat, 960x544 RGBA comprimido; la pone tools/livearea.py). Sin ella, negro.
+static void portada() {
+    SceUID d = sceIoOpen("app0:carga.dat", SCE_O_RDONLY, 0); std::vector<uint8_t> z, rgba;
+    if (d >= 0) { const int n = (int)sceIoLseek(d, 0, SCE_SEEK_END); sceIoLseek(d, 0, SCE_SEEK_SET); if (n > 0) { z.resize(n); if (sceIoRead(d, z.data(), n) != n) z.clear(); } sceIoClose(d); }
+    uLongf hay = 960 * 544 * 4; if (!z.empty()) { rgba.resize(hay); if (uncompress(rgba.data(), &hay, z.data(), z.size()) != Z_OK || hay != rgba.size()) rgba.clear(); }
+    GLuint t = 0, p = 0, h[2] = {0, 0};
+    static const float q[] = {-1, -1, 0, 1, 1, -1, 1, 1, 1, 1, 1, 0, -1, 1, 0, 0}; static const uint16_t ix[] = {0, 1, 2, 0, 2, 3};
+    if (!rgba.empty()) {
+        glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 960, 544, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        const char *o[2] = {"attribute vec2 pos;\nattribute vec2 uv;\nvarying vec2 vUv;\nvoid main() {\ngl_Position = vec4(pos, 0.0, 1.0);\nvUv = uv;\n}\n",
+                            "uniform sampler2D s0;\nvarying vec2 vUv;\nvoid main() {\ngl_FragColor = texture2D(s0, vUv);\n}\n"};
+        p = glCreateProgram(); vglSetSemanticBindingMode(VGL_MODE_SHADER_PAIR);
+        for (int i = 0; i < 2; i++) { h[i] = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER); glShaderSource(h[i], 1, &o[i], nullptr); glCompileShader(h[i]); glAttachShader(p, h[i]); }
+        glBindAttribLocation(p, 0, "pos"); glBindAttribLocation(p, 1, "uv"); glLinkProgram(p); glUseProgram(p); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST);
+        glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 16, q); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 16, q + 2);
+    }
+    for (int i = 0; i < 3; i++) { glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); if (p) glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, ix); vglSwapBuffers(GL_FALSE); }
+    if (p) { glFinish(); glDisableVertexAttribArray(0); glDisableVertexAttribArray(1); glUseProgram(0); glBindTexture(GL_TEXTURE_2D, 0); glDeleteTextures(1, &t); glDeleteProgram(p); glDeleteShader(h[0]); glDeleteShader(h[1]); }
+}
 int main() {
     uint32_t fp; __asm__ volatile("vmrs %0, fpscr" : "=r"(fp)); fp &= ~(3u << 24); __asm__ volatile("vmsr fpscr, %0" : : "r"(fp));  // mismos decimales que en PC
     for (const char *d : {"ux0:data", BASE, BASE "/partida", BASE "/partida/TrashTVSaves", BASE "/graficos"}) sceIoMkdir(d, 0777);
@@ -232,7 +253,7 @@ int main() {
         glGenFramebuffers(1, &f); glBindFramebuffer(GL_FRAMEBUFFER, f); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
         glViewport(0, 0, 16, 16); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, 960, 544);
     }
-    for (int i = 0; i < 3; i++) { glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); vglSwapBuffers(GL_FALSE); }
+    portada();
     anota("grafica lista: VRAM %.1f MiB, libre %.1f", mib(vglMemTotal(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_VRAM)));
     if (prueba("prueba.txt").find("banco") != std::string::npos) banco();
     if (!paqueteAbre(BASE "/datos.pak")) { anota("ERROR: falta " BASE "/datos.pak (lo crea el convertidor en el PC)"); sceKernelDelayThread(3000000); sceKernelExitProcess(0); }

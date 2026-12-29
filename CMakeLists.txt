@@ -37,6 +37,19 @@ foreach(F ${FUENTES})
   file(RELATIVE_PATH R ${CMAKE_SOURCE_DIR}/third_party ${F})
   list(APPEND LETRAS FILE ${F} ${R})
 endforeach()
+# Burbuja y LiveArea: las del arte del juego si estan en work/livearea (tools/livearea.py); si no, las neutras de sce_sys.
+set(PORTADA)
+foreach(I icon0.png pic0.png livearea/contents/bg.png livearea/contents/startup.png)
+  get_filename_component(N ${I} NAME)
+  set(F ${CMAKE_SOURCE_DIR}/work/livearea/${N})
+  if(NOT EXISTS ${F})
+    set(F ${CMAKE_SOURCE_DIR}/sce_sys/${I})
+  endif()
+  list(APPEND PORTADA FILE ${F} sce_sys/${I})
+endforeach()
+if(EXISTS ${CMAKE_SOURCE_DIR}/work/livearea/carga.dat)
+  list(APPEND PORTADA FILE ${CMAKE_SOURCE_DIR}/work/livearea/carga.dat carga.dat)
+endif()
 foreach(V jugar pruebas)
   set(VITA_PACK_VPK_FLAGS ${PACK0})
   set(VITA_MKSFOEX_FLAGS ${SFO0})
@@ -53,9 +66,6 @@ foreach(V jugar pruebas)
     set(MARCA FILE ${CMAKE_BINARY_DIR}/pruebas.txt pruebas.txt)
   endif()
   vita_create_vpk(${SAL} ${IDENT} eboot.bin VERSION ${VITA_VERSION} NAME ${NOMBRE} ${MARCA} ${LETRAS}
-    FILE ${CMAKE_SOURCE_DIR}/sce_sys/icon0.png sce_sys/icon0.png
-    FILE ${CMAKE_SOURCE_DIR}/sce_sys/pic0.png sce_sys/pic0.png
-    FILE ${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
-    FILE ${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
+    ${PORTADA}
     FILE ${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml)
 endforeach()
