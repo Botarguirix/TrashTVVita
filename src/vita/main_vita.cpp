@@ -217,6 +217,8 @@ int main() {
     rutaDatos = BASE; rutaGuardar = BASE "/partida";
     // La proporcion de la Vita, con la altura para la que se hizo el juego.
     if (sceIoGetstat(BASE "/partida/TrashTVSaves/Options", &st) < 0) { SceUID d = sceIoOpen(BASE "/partida/TrashTVSaves/Options", SCE_O_WRONLY | SCE_O_CREAT, 0666); static const char o[] = "1355\r\n768\r\nTrue\r\nFalse\r\n100\r\n100\r\nTrue\r\n"; if (d >= 0) { sceIoWrite(d, o, sizeof o - 1); sceIoClose(d); } }
+    // Los relojes mas altos que se pueden pedir sin plugin: hacen falta para los 60 cuadros (gastan mas bateria).
+    scePowerSetArmClockFrequency(444); scePowerSetBusClockFrequency(222); scePowerSetGpuClockFrequency(222); scePowerSetGpuXbarClockFrequency(166);
     leePrueba();
     vglInitExtended(0, 960, 544, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE);
     {  // lo primero que se pinta debe ser un lienzo: si es la pantalla, en Vita3K los lienzos ya no reciben nada (medido con "banco")

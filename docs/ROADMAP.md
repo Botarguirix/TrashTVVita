@@ -21,7 +21,7 @@
 - 🖥️ Los 13 efectos traducidos; vistos solo algunos · ⬜ ver el resto · ⬜ pantalla partida
 - 🖥️ Sonido y música
 - 🖥️ Guardado, opciones y segundo arranque
-- 🟨 **Prueba temprana en consola** de velocidad y memoria: hecha a 333/111; falta a 500/222
+- 🟨 **Prueba temprana en consola** de velocidad y memoria: hecha a 333/111 y 444/222; a 500 falta
 
 ## 3. Juego completo (Vita3K)
 - 🖥️ Los 73 niveles abiertos uno a uno en PC · 🖥️ los 67 jugables encadenados en una sesión · ⬜ completados (solo el primero)
