@@ -30,7 +30,7 @@
 - ⬜ Partida completa de principio a fin
 
 ## 4. Consola
-- ⬜ 60 fps en todos los niveles, con lista por nivel
+- 🟨 60 fps en todos los niveles: medidos los 67 en la .74 (15 s cada uno); 14 aún entre 57,5 y 59,5 (lista en CHECKPOINT)
 - ⬜ RAM, VRAM, audio y carga de cada núcleo dentro de los límites
 - ⬜ Sesión larga sin fugas · ⬜ Partida completa del usuario
 

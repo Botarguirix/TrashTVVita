@@ -340,9 +340,12 @@ EstadoSonido sonidoEstado() { int f = 0; for (auto &x : flujos) f += x.uso == 1;
 // ---- avisos del juego ----
 struct VozJ { int v; int pista; float db; float tono; };
 struct AvisoJ {
-    int def = -1, est = 3, sonido = -1; bool vivo = false, sitio = false; float var[kVariables]; float pan = .5f; int cuadro = 0, soltado = 0, orden = 0; float entra = 0, sale = 0; std::vector<VozJ> voces;
+    int def = -1, est = 3, sonido = -1; bool vivo = false, sitio = false, activo = false; float var[kVariables]; float pan = .5f; int cuadro = 0, soltado = 0, orden = 0; float entra = 0, sale = 0; std::vector<VozJ> voces;
 };
-static std::vector<AvisoJ> avisos(1); static float global_[kVariables]; static float volCat[16]; static bool pausaCat[16]; static std::vector<int> ultima; static bool puesto;
+static std::vector<AvisoJ> avisos(1);
+// El juego pide un aviso nuevo casi en cada cuadro y no los suelta hasta que limpia memoria: llega a haber decenas de miles.
+// Por eso nada recorre "avisos": solo los que suenan ("activos"), y los huecos libres estan apuntados.
+static std::vector<int> activos, huecos; static float global_[kVariables]; static float volCat[16]; static bool pausaCat[16]; static std::vector<int> ultima; static bool puesto;
 static uint32_t semilla = 2463534242u;  // azar propio: no toca el del juego
 static uint32_t azarS() { semilla ^= semilla << 13; semilla ^= semilla >> 17; semilla ^= semilla << 5; return semilla; }
 static float entre(float a, float b) { return a + (b - a) * (azarS() & 0xffff) / 65535.f; }
@@ -391,13 +394,12 @@ static void suelta(AvisoJ &a) {  // parar "como se escribio": con su desvanecido
 int avisoNuevo(const std::string &n) {
     if (!abierto) return 1;  // sin sonido: un aviso mudo para todos
     prepara(); auto d = banco.nombres.find(n); if (d == banco.nombres.end()) return 0;
-    size_t i = 1; while (i < avisos.size() && (avisos[i].vivo || avisos[i].est == 1 || avisos[i].est == 2 || !avisos[i].voces.empty())) i++;
-    if (i == avisos.size()) avisos.emplace_back();
+    size_t i; if (huecos.empty()) { i = avisos.size(); avisos.emplace_back(); } else { i = huecos.back(); huecos.pop_back(); }
     AvisoJ &a = avisos[i]; a.def = d->second; a.est = 0; a.sonido = -1; a.vivo = true; a.sitio = false; a.pan = .5f; a.voces.clear();
     for (size_t k = 0; k < banco.variables.size(); k++) a.var[k] = banco.variables[k].ini;
     return (int)i;
 }
-void avisoSuelta(int c) { if (abierto) avisos[c].vivo = false; }
+void avisoSuelta(int c) { if (!abierto || !avisos[c].vivo) return; avisos[c].vivo = false; if (!avisos[c].activo) huecos.push_back(c); }
 int avisoEstado(int c) { return abierto ? avisos[c].est : 3; }
 void avisoVariable(int c, const std::string &n, float v) { if (!abierto) return; const int i = variableDe(n); if (i >= 0) avisos[c].var[i] = acota(i, v); }
 void variableGlobal(const std::string &n, float v) { if (!abierto) return; prepara(); const int i = variableDe(n); if (i >= 0) global_[i] = acota(i, v); }
@@ -429,9 +431,10 @@ void avisoToca(int c) {
     const int op = eligeOpcion(def, avisos[c]);
     if (sonidoCuenta) for (auto &x : banco.nombres) if (x.second == def) anota("suena %s (opcion %d)%s", x.first.c_str(), op, op < 0 ? ": ninguna vale" : "");
     if (op < 0) { avisos[c].est = 3; return; }
-    int iguales = 0, vieja = -1; for (size_t i = 1; i < avisos.size(); i++) if (avisos[i].def == def && avisos[i].est == 1) { iguales++; if (vieja < 0 || avisos[i].orden < avisos[vieja].orden) vieja = (int)i; }
+    int iguales = 0, vieja = -1; for (int i : activos) if (avisos[i].def == def && avisos[i].est == 1) { iguales++; if (vieja < 0 || avisos[i].orden < avisos[vieja].orden || (avisos[i].orden == avisos[vieja].orden && i < vieja)) vieja = i; }
     if (iguales >= d.limite) { if (d.alLlenar < 2 || vieja < 0) { avisos[c].est = 3; return; } if (d.sale) { suelta(avisos[vieja]); } else corta(avisos[vieja]); }
-    AvisoJ &a = avisos[c]; a.sonido = d.ops[op].sonido; a.est = 1; a.cuadro = a.soltado = 0; a.orden = ++cuenta; a.entra = d.entra; a.sale = 0;
+    AvisoJ &a = avisos[c]; if (!a.activo) { a.activo = true; activos.push_back(c); }
+    a.sonido = d.ops[op].sonido; a.est = 1; a.cuadro = a.soltado = 0; a.orden = ++cuenta; a.entra = d.entra; a.sale = 0;
     const Sonido &s = banco.sonidos[a.sonido];
     int libres = 0, vj = -1; for (int i = 0; i < kVoces; i++) if (voces[i].est == 0) libres++; else if (!voces[i].bucle && voces[i].est == 1 && !voces[i].corta && (vj < 0 || voces[i].turno < voces[vj].turno)) vj = i;
     if (libres < 12 && vj >= 0) voces[vj].corta = true;  // siempre queda sitio para lo nuevo: se va lo mas viejo
@@ -454,22 +457,28 @@ void categoria(int c, int que, float v) {
     if (!abierto) return;
     prepara();
     if (que == 3) volCat[c] = v; else if (que == 1 || que == 2) pausaCat[c] = que == 1;
-    else for (auto &a : avisos) if (a.sonido >= 0 && (a.est == 1 || a.est == 2) && dentro(banco.sonidos[a.sonido].categoria, c)) { if (que == 4) corta(a); else suelta(a); }
+    else for (int i : activos) if (AvisoJ &a = avisos[i]; a.sonido >= 0 && (a.est == 1 || a.est == 2) && dentro(banco.sonidos[a.sonido].categoria, c)) { if (que == 4) corta(a); else suelta(a); }
 }
 void sonidoPublica() { publicado.store(turno, std::memory_order_release); }
+static void avanza(AvisoJ &a) {
+    if (a.voces.empty()) { if (a.est == 1 || a.est == 2) a.est = 3; return; }
+    for (size_t i = 0; i < a.voces.size();) {
+        Voz &v = voces[a.voces[i].v];
+        if (v.est.load(std::memory_order_acquire) == 3) { if (v.flujo >= 0) flujos[v.flujo].uso.store(2, std::memory_order_release); v.est.store(0, std::memory_order_release); a.voces.erase(a.voces.begin() + i); } else i++;
+    }
+    if (a.voces.empty()) { a.est = 3; return; }
+    if (a.est == 3) return;
+    const int cat = banco.sonidos[a.sonido].categoria; if (!(pausaCat[cat] || pausaCat[0])) { a.cuadro++; if (a.est == 2) a.soltado++; }
+    if (a.est == 2 && a.soltado * (1000.f / 60) >= std::fabs(a.sale)) { corta(a); return; }
+    ajusta(a);
+}
 void sonidoCuadro() {
     if (!abierto) return;
     prepara();
-    for (auto &a : avisos) {
-        if (a.voces.empty()) { if (a.est == 1 || a.est == 2) a.est = 3; continue; }
-        for (size_t i = 0; i < a.voces.size();) {
-            Voz &v = voces[a.voces[i].v];
-            if (v.est.load(std::memory_order_acquire) == 3) { if (v.flujo >= 0) flujos[v.flujo].uso.store(2, std::memory_order_release); v.est.store(0, std::memory_order_release); a.voces.erase(a.voces.begin() + i); } else i++;
-        }
-        if (a.voces.empty()) { a.est = 3; continue; }
-        if (a.est == 3) continue;
-        const int cat = banco.sonidos[a.sonido].categoria; if (!(pausaCat[cat] || pausaCat[0])) { a.cuadro++; if (a.est == 2) a.soltado++; }
-        if (a.est == 2 && a.soltado * (1000.f / 60) >= std::fabs(a.sale)) { corta(a); continue; }
-        ajusta(a);
+    size_t quedan = 0;
+    for (int c : activos) {
+        AvisoJ &a = avisos[c]; avanza(a);
+        if (a.voces.empty() && a.est != 1 && a.est != 2) { a.activo = false; if (!a.vivo) huecos.push_back(c); } else activos[quedan++] = c;
     }
+    activos.resize(quedan);
 }
