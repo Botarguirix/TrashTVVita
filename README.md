@@ -1,6 +1,6 @@
 # Trash TV → PS Vita
 
-Port no oficial hecho a partir de la copia de Steam de cada persona. Aquí **no hay nada del juego**: solo el programa propio y la herramienta que crea tu versión en tu PC. Trash TV es de sus autores.
+Port no oficial hecho a partir de la copia de Steam de cada persona. Aquí **no hay archivos del juego**: solo el programa propio y la herramienta que crea tu versión en tu PC (con una parte cifrada que solo abre quien tiene el juego, ver abajo). Trash TV es de sus autores.
 
 El VPK lleva lógica traducida del juego, así que **no se publica ni se comparte**: cada persona saca el suyo.
 
@@ -14,10 +14,10 @@ En el PC (Windows) hacen falta: PowerShell 7, Git para Windows, Python 3, CMake,
 2. En `salida/` quedan `trashtv.vpk`, `datos.pak`, `LEEME.txt` y un zip personal.
 3. Copia `datos.pak` a `ux0:data/trashtv/` e instala el VPK.
 
-**Qué lleva y qué no:** el convertidor público no incluye los atajos de dibujo y de humo (derivan del código del juego). El VPK creado con él funciona con los efectos originales, que son **bastante más lentos**: las cifras de abajo son con atajos.
+**Mejoras de velocidad:** las del humo y los efectos de pantalla repiten cuentas del juego, así que van cifradas en `atajos.candado`. La llave sale de los archivos de tu copia: la herramienta las abre sola y sin el juego no se pueden leer.
 
 ## En la Vita
-Visto en una consola real a 444/222 (el juego lo pide solo; 500 solo con plugin), con atajos: menú y niveles 9, 22 y 46 a 60 fps; nivel 13 a 57,5–60. Sonido por debajo de 1 ms. Al entrar en un nivel hay una parada de 1 a 2 s.
+Visto en una consola real a 444/222 (el juego lo pide solo; 500 solo con plugin): menú y niveles 9, 22 y 46 a 60 fps; nivel 13 a 57,5–60. Sonido por debajo de 1 ms. Al entrar en un nivel hay una parada de 1 a 2 s.
 **Sin probar:** completar el juego, dos jugadores (no hay pantalla partida) y una sesión larga.
 
 ## Controles

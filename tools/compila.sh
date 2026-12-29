@@ -4,8 +4,10 @@ set -e
 cd "$(dirname "$0")/.."
 export VITASDK="${VITASDK:-C:/vitasdk}"; export PATH="$PATH:/c/msys64/ucrt64/bin:$(cygpath -u "$VITASDK")/bin"
 JUEGO="${TRASHTV:-C:/Program Files (x86)/Steam/steamapps/common/Trash TV}"
+PY="${PYTHON:-python}"
+if { [ ! -f work/atajos/humo.cpp ] || [ ! -f work/atajos/efectos_rapidos.cpp ]; } && [ -f atajos.candado ]; then $PY tools/candado.py abre "$JUEGO"; fi
 if [ -f work/atajos/humo.cpp ]; then A=work/atajos/humo.cpp; else A=; echo "aviso: sin atajos privados (work/atajos); el humo ira mas lento"; fi
-PY="${PYTHON:-python}"; GEN=build/gen OBJ=build/pc/obj
+GEN=build/gen OBJ=build/pc/obj
 mkdir -p $GEN $OBJ
 if [ ! -f build/cs/mscorlib.dll ] || [ -n "$(find src/cs tools/compila_cs.ps1 -newer build/cs/mscorlib.dll)" ]; then pwsh -NoProfile -File tools/compila_cs.ps1; fi
 if [ ! -f $GEN/informe.txt ] || [ -n "$(find build/cs/mscorlib.dll tools/traductor/*.py src/rt/*.cpp $A src/rt/rt.h -newer $GEN/informe.txt)" ]; then $PY tools/traductor/traduce.py "$JUEGO/TrashTV.exe" build/cs/mscorlib.dll $GEN --rt src/rt --partes 24; fi
