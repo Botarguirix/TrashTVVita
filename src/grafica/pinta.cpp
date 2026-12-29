@@ -16,6 +16,15 @@
 #include <unordered_map>
 #include "grafica/gl.h"
 #include "rt/plataforma.h"
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#include "../../third_party/stb_truetype.h"
+#pragma GCC diagnostic pop
 
 PintaCuenta pintaCuenta;
 struct Imagen { int w = 0, h = 0, pw = 0, ph = 0, m = -1, tipo = 0; float iw = 0, ih = 0;  // iw, ih: de medida del juego a parte de la imagen guardada
@@ -441,8 +450,50 @@ void efectoPon(int e, int p, int i, const float *v, int n) { auto &x = efectos[e
 
 // ---- letras ----
 struct Signo { float x, y, w, h, cx, cy, ch, a, b, c; };
-struct Letra { int tex, alto; float hueco; std::map<uint16_t, int> cual; std::vector<Signo> s; int otro = -1; };
+struct Letra { int tex, alto; float hueco; std::map<uint16_t, int> cual; std::vector<Signo> s; int otro = -1;
+    int suya = 0, aw = 0; std::vector<Signo> suyos; std::vector<uint8_t> px; };  // la original, para volver a ella y para las letras que falten
 static std::vector<Letra> letras(1);
+// Letra de otro archivo (menu MODS): se dibuja cada signo de nuevo en otra lamina. Las medidas (a, b, c, alto) no cambian,
+// asi ningun texto se mueve; solo cambia el dibujo.
+static std::vector<uint8_t> fuenteTtf;
+static void viste(Letra &l) {
+    if (l.tex != l.suya) texSuelta(l.tex);
+    l.tex = l.suya; l.s = l.suyos;
+    stbtt_fontinfo f; int x0, y0, x1, y1, nx0, ny0, nx1, ny1;
+    auto orig = [&](char c) -> const Signo * { auto q = l.cual.find((uint16_t)c); return q == l.cual.end() ? nullptr : &l.suyos[q->second]; };
+    const Signo *H = orig('H'), *N = orig('n'); if (!H) H = orig('0');
+    if (fuenteTtf.empty() || !H || H->h <= 0 || !stbtt_InitFont(&f, fuenteTtf.data(), stbtt_GetFontOffsetForIndex(fuenteTtf.data(), 0))) return;
+    if (!stbtt_GetCodepointBox(&f, 'H', &x0, &y0, &x1, &y1) || y1 <= 0) return;
+    const float ey = H->h / y1, base = H->cy + H->h; float ex = ey;   // alto de las mayusculas, el original
+    if (N && N->w > 0 && stbtt_GetCodepointBox(&f, 'n', &nx0, &ny0, &nx1, &ny1) && nx1 > nx0) ex = std::min(ex, N->w / (nx1 - nx0));   // y las anchas, sin salirse
+    constexpr int k = 3, W = 384;   // tres puntos por cada uno del original; W: ancho de la lamina en puntos originales
+    struct Hueco { int car, glifo, x, y, w, h; float ex; }; std::vector<Hueco> v; int x = 0, y = 0, fila = 0;
+    for (auto &c : l.cual) {
+        const Signo &o = l.suyos[c.second]; if (o.w <= 0 || o.h <= 0) continue;
+        Signo n = o; const int g = stbtt_FindGlyphIndex(&f, c.first); float gex = ex; int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+        if (g && stbtt_GetGlyphBox(&f, g, &bx0, &by0, &bx1, &by1) && bx1 > bx0 && by1 > by0) {
+            const float paso = std::max(o.b + o.a + o.c, o.w); if ((bx1 - bx0) * gex > paso) gex = paso / (bx1 - bx0);
+            n.w = (bx1 - bx0) * gex; n.h = (by1 - by0) * ey; n.cx = o.cx + (o.w - n.w) / 2; n.cy = base - by1 * ey;
+        }
+        const int w = (int)std::ceil(n.w) + 2, h = (int)std::ceil(n.h) + 2;
+        if (x + w > W) { x = 0; y += fila; fila = 0; }
+        v.push_back({c.second, (bx1 > bx0) ? g : 0, x, y, w, h, gex}); n.x = (float)x + 1; n.y = (float)y + 1; l.s[c.second] = n; x += w; fila = std::max(fila, h);
+    }
+    const int alto = y + fila; if (alto <= 0 || alto > 1360) { l.s = l.suyos; return; }
+    std::vector<uint8_t> d((size_t)W * k * alto * k * 4), a;
+    for (const Hueco &q : v) {
+        const Signo &o = l.suyos[q.car];
+        if (q.glifo) {
+            int gx0, gy0, gx1, gy1; stbtt_GetGlyphBitmapBox(&f, q.glifo, q.ex * k, ey * k, &gx0, &gy0, &gx1, &gy1);
+            const int w = std::min(gx1 - gx0, (q.w - 1) * k), h = std::min(gy1 - gy0, (q.h - 1) * k); if (w <= 0 || h <= 0) continue;
+            a.assign((size_t)w * h, 0); stbtt_MakeGlyphBitmap(&f, a.data(), w, h, w, q.ex * k, ey * k, q.glifo);
+            for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) memset(&d[(((size_t)(q.y + 1) * k + j) * W * k + (q.x + 1) * k + i) * 4], a[(size_t)j * w + i], 4);
+        } else   // el signo no esta en esta letra: se copia el original
+            for (int j = 0; j < (int)o.h * k; j++) for (int i = 0; i < (int)o.w * k; i++) memcpy(&d[(((size_t)(q.y + 1) * k + j) * W * k + (q.x + 1) * k + i) * 4], &l.px[(((size_t)o.y + j / k) * l.aw + (size_t)o.x + i / k) * 4], 4);
+    }
+    const int t = hueco(); Imagen &i = imgs[t]; i = Imagen(); i.w = W; i.h = alto; i.pw = W * k; i.ph = alto * k; i.viva = true; crea(i, d.data()); l.tex = t;
+}
+void pintaFuente(const std::vector<uint8_t> &ttf) { fuenteTtf = ttf; for (size_t i = 1; i < letras.size(); i++) if (!letras[i].suyos.empty()) viste(letras[i]); }
 int letraCarga(const std::string &r) {
     std::vector<uint8_t> b; size_t p; int w, h; const uint8_t *d;
     if (!xnb(r, b, p)) return 0;
@@ -460,6 +511,11 @@ int letraCarga(const std::string &r) {
     l.alto = e32(); l.hueco = f32();
     siete(b, p); e32(); for (Signo &s : l.s) { s.a = f32(); s.b = f32(); s.c = f32(); }
     if (u8()) { auto q = l.cual.find(car()); if (q != l.cual.end()) l.otro = q->second; }
+    l.suya = l.tex;
+    if (r.find("ingdings") == std::string::npos) {   // los dibujitos no se cambian
+        std::vector<uint8_t> c; size_t q; int cw, ch; const uint8_t *s0;
+        if (xnb(r, c, q)) { siete(c, q); if ((s0 = lamina(c, q, cw, ch))) { l.px.assign(s0, s0 + (size_t)cw * ch * 4); l.aw = cw; l.suyos = l.s; viste(l); } }
+    }
     letras.push_back(std::move(l)); return (int)letras.size() - 1;
 }
 int letraAlto(int f) { return letras[f].alto; }

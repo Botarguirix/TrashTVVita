@@ -136,6 +136,7 @@ int armas_juego(int *lleva);  // armas que tiene el jugador, un bit cada una; -1
 bool texNegro(int t, int i);   // si es negro el pixel i de un fotograma de Content/videos
 int salida_juego(int cruza, int *nivel, int *destinos, int max);  // pruebas: salidas del nivel; cruza la numero "cruza" (-1: ninguna)
 void salta_juego(int nivel);  // pruebas: cargar otro nivel sin pasar por una salida
+std::string mods_fuente(); void mods_fuente_siguiente();  // menu MODS (grafica/fuentes.cpp)
 std::string donde_juego();   // pruebas: nivel, sitio del jugador y de la camara
 Obj *boton_vita(Obj *s);     // A, B, X, Y del mando original con su nombre en la Vita
 extern int arma_tactil;   // 0 a 7: arma tocada en la pantalla; -1: ninguna

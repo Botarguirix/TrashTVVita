@@ -9,6 +9,7 @@ void anota(const char *f, ...);
 int32_t plataformaMilis();
 int32_t plataformaMicros();  // solo para medir
 void plataformaDuerme(int micros);
+void plataformaLista(const std::string &carpeta, std::vector<std::string> &nombres);
 bool plataformaHilo(void (*f)());  // tareas de fondo, con menos prisa que el juego
 int plataformaEmpieza();      // pasos de logica de este cuadro; negativo: salir
 void plataformaMitad();       // entre la logica y el dibujo

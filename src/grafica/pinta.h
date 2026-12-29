@@ -37,6 +37,7 @@ int efectoParam(int e, const std::string &n);
 void efectoPon(int e, int p, int i, const float *v, int n);
 
 int letraCarga(const std::string &r);
+void pintaFuente(const std::vector<uint8_t> &ttf);  // vacio: la del juego
 int letraAlto(int f);
 void letraMide(int f, const uint16_t *s, int n, int alto, float *m);
 void letraPinta(int l, int f, const uint16_t *s, int n, int alto, float x, float y, uint32_t c, float giro, float ox, float oy, float ex, float ey);

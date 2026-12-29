@@ -27,6 +27,7 @@
 #include "audio/sonido.h"
 #include "datos/paquete.h"
 #include "grafica/foto.h"
+#include "grafica/fuentes.h"
 #include "grafica/pinta.h"
 #include "rt/plataforma.h"
 #include "tipos.h"
@@ -66,6 +67,11 @@ void cierraTrozos(Trozos *t) { sceIoClose(t->d); delete t; }
 bool leeTrozo(Trozos *t, uint64_t pos, void *d, size_t n) {
     size_t p = 0; while (p < n) { int k = sceIoPread(t->d, (uint8_t *)d + p, n - p, (SceOff)(pos + p)); if (k <= 0) return false; p += k; }
     return true;
+}
+void plataformaLista(const std::string &c, std::vector<std::string> &v) {
+    const SceUID d = sceIoDopen(c.c_str()); if (d < 0) return;
+    SceIoDirent e; for (;;) { memset(&e, 0, sizeof e); if (sceIoDread(d, &e) <= 0) break; v.push_back(e.d_name); }
+    sceIoDclose(d);
 }
 static double mib(size_t n) { return n / 1048576.0; }
 static bool pruebas;  // solo el VPK de pruebas mira los archivos de prueba
@@ -230,7 +236,7 @@ int main() {
     anota("grafica lista: VRAM %.1f MiB, libre %.1f", mib(vglMemTotal(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_VRAM)));
     if (prueba("prueba.txt").find("banco") != std::string::npos) banco();
     if (!paqueteAbre(BASE "/datos.pak")) { anota("ERROR: falta " BASE "/datos.pak (lo crea el convertidor en el PC)"); sceKernelDelayThread(3000000); sceKernelExitProcess(0); }
-    diarioAparte(); sonidoCuenta = pruebas; sonidoArranca(); alLanzar = excepcion; pintaInicia(960, 544);
+    diarioAparte(); sonidoCuenta = pruebas; sonidoArranca(); alLanzar = excepcion; pintaInicia(960, 544); fuentesInicia("app0:fuentes");
     anota("programa basico listo, %.0f ms desde el inicio", ya() / 1000.0);
     entrada_juego(nuevo_arr(&K_string_arr, 0));
     anota("fin en el cuadro %d", cuadro);

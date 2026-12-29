@@ -17,6 +17,7 @@
 #include "audio/sonido.h"
 #include "datos/paquete.h"
 #include "grafica/foto.h"
+#include "grafica/fuentes.h"
 #include "grafica/gl.h"
 #include "grafica/pinta.h"
 #include "rt/plataforma.h"
@@ -173,6 +174,7 @@ int main(int n, char **v) {
     anota("grafica: %s", (const char *)glGetString(GL_RENDERER));
     alLanzar = excepcion;
     pintaInicia(A, B);
+    fuentesInicia("third_party/fuentes");
     entrada_juego(nuevo_arr(&K_string_arr, 0));
     anota("fin en el cuadro %d", cuadro);
     if (perfil) { mide = false; if (FILE *f = fopen(perfil, "w")) { fprintf(f, "%llx\n", (unsigned long long)GetModuleHandle(nullptr)); for (uint64_t m : muestras) fprintf(f, "%llx\n", (unsigned long long)m); fclose(f); } }
@@ -181,4 +183,9 @@ int main(int n, char **v) {
 int32_t plataformaMicros() { LARGE_INTEGER f, a; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); return (int32_t)(a.QuadPart * 1000000 / f.QuadPart); }
 void plataformaDuerme(int us) { Sleep((us + 999) / 1000); }
 static DWORD WINAPI deFondo(void *f) { ((void (*)())f)(); return 0; }
+void plataformaLista(const std::string &c, std::vector<std::string> &v) {
+    WIN32_FIND_DATAA d; const HANDLE h = FindFirstFileA((c + "/*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return;
+    do v.push_back(d.cFileName); while (FindNextFileA(h, &d));
+    FindClose(h);
+}
 bool plataformaHilo(void (*f)()) { return CreateThread(nullptr, 0, deFondo, (void *)f, 0, nullptr); }

@@ -31,6 +31,12 @@ file(WRITE ${CMAKE_BINARY_DIR}/pruebas.txt "VPK de pruebas\n")
 # Dos VPK con el mismo programa: el de jugar no mira ningun archivo de prueba. vita_create_vpk suma opciones: hay que vaciarlas.
 set(PACK0 ${VITA_PACK_VPK_FLAGS})
 set(SFO0 ${VITA_MKSFOEX_FLAGS})
+file(GLOB FUENTES ${CMAKE_SOURCE_DIR}/third_party/fuentes/*.ttf ${CMAKE_SOURCE_DIR}/third_party/fuentes/LICENCIAS.md ${CMAKE_SOURCE_DIR}/third_party/fuentes/licencias/*)
+set(LETRAS)
+foreach(F ${FUENTES})
+  file(RELATIVE_PATH R ${CMAKE_SOURCE_DIR}/third_party ${F})
+  list(APPEND LETRAS FILE ${F} ${R})
+endforeach()
 foreach(V jugar pruebas)
   set(VITA_PACK_VPK_FLAGS ${PACK0})
   set(VITA_MKSFOEX_FLAGS ${SFO0})
@@ -46,7 +52,7 @@ foreach(V jugar pruebas)
     set(NOMBRE "Trash TV PRUEBAS")
     set(MARCA FILE ${CMAKE_BINARY_DIR}/pruebas.txt pruebas.txt)
   endif()
-  vita_create_vpk(${SAL} ${IDENT} eboot.bin VERSION ${VITA_VERSION} NAME ${NOMBRE} ${MARCA}
+  vita_create_vpk(${SAL} ${IDENT} eboot.bin VERSION ${VITA_VERSION} NAME ${NOMBRE} ${MARCA} ${LETRAS}
     FILE ${CMAKE_SOURCE_DIR}/sce_sys/icon0.png sce_sys/icon0.png
     FILE ${CMAKE_SOURCE_DIR}/sce_sys/pic0.png sce_sys/pic0.png
     FILE ${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png

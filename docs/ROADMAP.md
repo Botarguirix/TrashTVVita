@@ -35,9 +35,9 @@
 - ⬜ Sesión larga sin fugas · ⬜ Partida completa del usuario
 
 ## 5. Acabado
-- ⬜ Pantalla de carga e inicial · ⬜ Menú MODS con fuentes · ⬜ LiveArea
-- ⬜ Convertidor, dos VPK y zip personal
-- ⬜ Herramienta de VPK personal y README al día (reglas 35 y 36 de VitaComun). El VPK lleva lógica traducida: **no se publica**; la release lleva solo la herramienta
+- ⬜ Pantalla de carga e inicial · 🟨 Menú MODS con fuentes (faltan las del sistema) · ⬜ LiveArea
+- 🖥️ Convertidor, dos VPK y zip personal
+- 🖥️ Herramienta de VPK personal y README al día (reglas 35 y 36 de VitaComun). El VPK lleva lógica traducida: **no se publica**; la release lleva solo la herramienta
 
 ## Decisiones pendientes
 - Cooperativo: si se incluye y cómo. Ojo: con mando, el original no asigna botón a «suicidarse» (solo se usa con dos jugadores).

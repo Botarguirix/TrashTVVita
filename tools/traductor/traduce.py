@@ -1412,12 +1412,18 @@ def main():
             for campo, valor in (('screenX', '1355'), ('screenY', '768'), ('fullScreen', '1'), ('borderless', '0'), ('vSync', '1')):
                 c, n = re.subn(r'(DisplayClass2 \*\)nn\(s0o\)\)->f_%s = )[^;]+;' % campo, r'\g<1>%s;' % valor, c); assert n, campo
             v[2] = c
+        elif k[1].tipo.completo == 'RobotGame.OptionsMenuScreen' and k[1].nombre == 'vSyncSelected':
+            # Menu MODS: la entrada del vsync (fijo en la Vita) pasa a elegir la letra.
+            v[2] = v[2][:v[2].index('{')] + '{ mods_fuente_siguiente(); }\n'
+        elif k[1].tipo.completo == 'RobotGame.OptionsMenuScreen' and k[1].nombre == 'SetMenuEntryText' and v[2]:
+            i = v[2].rindex('return;')
+            v[2] = v[2][:i] + '((O_RobotGame_MenuEntry *)((O_RobotGame_OptionsMenuScreen *)a0)->f_vSyncMenuEntry)->f_text = cad_de(("MODS - Font: " + mods_fuente()).c_str()); ' + v[2][i:]
         elif k[1].tipo.completo in ('RobotGame.OptionsMenuScreen', 'RobotGame.CustomKeysMenu') and v[2]:
             # Opciones: fuera lo que es solo de PC (resolucion, ventana, teclado); los botones, con su nombre de la Vita.
             c, n, opc = v[2], 0, k[1].tipo.nombre == 'OptionsMenuScreen'
             pon = r'f_(%s)MenuEntry;(\s*s2o = nn\(s0o\);\s*\(\(void \(\*\)\(Obj \*, Obj \*\)\)itf\(s2o->k, &K_\w*ICollection_1_RobotGame_MenuEntry\)\[2\]\)\(s2o, s1o\);)'
             if k[1].nombre == '.ctor' and opc:
-                c, n = re.subn(pon % 'screenAspect|screenSize|fullscreen|borderless|vSync|apply', 'f_applyMenuEntry;', c); assert n == 6, n
+                c, n = re.subn(pon % 'screenAspect|screenSize|fullscreen|borderless|apply', 'f_applyMenuEntry;', c); assert n == 5, n
             elif k[1].nombre == '.ctor':
                 c, n = re.subn(pon % 'Left|Right|Jump|Shoot|PickUp', lambda m: {'Left': 'f_padJump', 'Right': 'f_padShoot', 'Jump': 'f_padPickUp'}.get(m[1], '') + 'MenuEntry;' + m[2] if m[1] in ('Left', 'Right', 'Jump') else m[0][:m[0].index(';') + 1], c); assert n == 5, n
                 c, n = re.subn(r'f_changingKeyboard = [^;]+;', 'f_changingKeyboard = 0;', c); assert n == 1, n
