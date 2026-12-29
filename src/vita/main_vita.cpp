@@ -143,7 +143,8 @@ void plataformaDuerme(int us) { sceKernelDelayThread(us); }
 static int deFondo(SceSize, void *a) { (*(void (**)())a)(); return 0; }
 bool plataformaHilo(void (*f)()) { const SceUID h = sceKernelCreateThread("fondo", deFondo, 0xa8, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr); return h >= 0 && sceKernelStartThread(h, sizeof f, &f) >= 0; }
 int32_t plataformaMicros() { return (int32_t)sceKernelGetProcessTimeWide(); }
-int plataformaEmpieza() { cuadro++; leeMando(); t0 = ya(); if (!ini) { ini = t0; ultimo = sceDisplayGetVcount(); } return 1; }  // un paso por cuadro: 60 exactos
+static void cargaTermina();
+int plataformaEmpieza() { cargaTermina(); cuadro++; leeMando(); t0 = ya(); if (!ini) { ini = t0; ultimo = sceDisplayGetVcount(); } return 1; }  // un paso por cuadro: 60 exactos
 static double enMs() { return ya() / 1000.0; }
 void plataformaMitad() { if (std::find(medir.begin(), medir.end(), cuadro) != medir.end()) pintaMide(20, enMs); t1 = ya(); pintaVuelca(cuadro == volcar ? BASE "/fotos" : ""); }
 void plataformaAcaba() {
@@ -214,25 +215,70 @@ static void banco() {  // pruebas: cuanto cuesta pintar una capa entera segun el
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glBindTexture(GL_TEXTURE_2D, 0);
 }
-// La portada mientras se carga (app0:carga.dat, 960x544 RGBA comprimido; la pone tools/livearea.py). Sin ella, negro.
-static void portada() {
-    SceUID d = sceIoOpen("app0:carga.dat", SCE_O_RDONLY, 0); std::vector<uint8_t> z, rgba;
+// La portada y su barra mientras se carga (app0:carga.dat, 960x544 RGBA comprimido; la pone tools/livearea.py). Sin ella, barra sobre negro.
+static GLuint portadaTex, portadaProg; static uint32_t cargaOctetos; 
+constexpr float kParteGraficos = .65f;      // en la .74, 3,1 de los 4,5 s se van en preparar los graficos
+constexpr uint32_t kOctetosCarga = 4502486;  // lo que lee el juego hasta el menu (si cambia, la barra solo va algo desajustada)
+static std::vector<uint8_t> portadaPuntos; static SceUID portadaBloque = -1, portadaHilo = -1; static uint32_t *portadaPantalla; static std::atomic<bool> portadaSigue{false};
+static void cajaDirecta(int x, int y, int w, int h, uint32_t abgr) { for (int j = y; j < y + h; j++) std::fill_n(portadaPantalla + j * 960 + x, w, abgr); }
+// Mientras vitaGL arranca no se puede dibujar con ella: la barra va directa a la pantalla, desde otro hilo.
+static int hiloBarra(SceSize, void *) {
+    const SceUInt64 a = sceKernelGetProcessTimeWide();
+    while (portadaSigue) { cajaDirecta(240, 508, (int)(480 * kParteGraficos * std::min(1.f, (sceKernelGetProcessTimeWide() - a) / 3100000.f)), 12, 0xff2e54e0); sceDisplayWaitVblankStart(); }
+    return 0;
+}
+static void cargaAntes() {
+    SceUID d = sceIoOpen("app0:carga.dat", SCE_O_RDONLY, 0); std::vector<uint8_t> z;
     if (d >= 0) { const int n = (int)sceIoLseek(d, 0, SCE_SEEK_END); sceIoLseek(d, 0, SCE_SEEK_SET); if (n > 0) { z.resize(n); if (sceIoRead(d, z.data(), n) != n) z.clear(); } sceIoClose(d); }
-    uLongf hay = 960 * 544 * 4; if (!z.empty()) { rgba.resize(hay); if (uncompress(rgba.data(), &hay, z.data(), z.size()) != Z_OK || hay != rgba.size()) rgba.clear(); }
-    GLuint t = 0, p = 0, h[2] = {0, 0};
+    uLongf hay = 960 * 544 * 4; if (!z.empty()) { portadaPuntos.resize(hay); if (uncompress(portadaPuntos.data(), &hay, z.data(), z.size()) != Z_OK || hay != portadaPuntos.size()) portadaPuntos.clear(); }
+    portadaBloque = sceKernelAllocMemBlock("portada", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 2 * 1024 * 1024, nullptr); void *m = nullptr;
+    if (portadaBloque < 0 || sceKernelGetMemBlockBase(portadaBloque, &m) < 0) return;
+    portadaPantalla = (uint32_t *)m;
+    if (portadaPuntos.empty()) cajaDirecta(0, 0, 960, 544, 0xff000000); else memcpy(portadaPantalla, portadaPuntos.data(), portadaPuntos.size());
+    cajaDirecta(238, 506, 484, 16, 0xff000000); cajaDirecta(240, 508, 480, 12, 0xff332e38);
+    SceDisplayFrameBuf f = {sizeof f, portadaPantalla, 960, SCE_DISPLAY_PIXELFORMAT_A8B8G8R8, 960, 544}; sceDisplaySetFrameBuf(&f, SCE_DISPLAY_SETBUF_NEXTFRAME);
+    portadaSigue = true; portadaHilo = sceKernelCreateThread("barra", hiloBarra, 0x60, 16 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr); if (portadaHilo >= 0) sceKernelStartThread(portadaHilo, 0, nullptr);
+}
+static void cargaPinta(float parte) {
     static const float q[] = {-1, -1, 0, 1, 1, -1, 1, 1, 1, 1, 1, 0, -1, 1, 0, 0}; static const uint16_t ix[] = {0, 1, 2, 0, 2, 3};
-    if (!rgba.empty()) {
-        glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 960, 544, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    // Se llama en mitad de la carga del juego: todo lo que se toca se deja como estaba.
+    GLint prog, tex, marco, vista[4]; GLfloat color[4]; const GLboolean mezcla = glIsEnabled(GL_BLEND);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prog); glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex); glGetIntegerv(GL_FRAMEBUFFER_BINDING, &marco); glGetIntegerv(GL_VIEWPORT, vista); glGetFloatv(GL_COLOR_CLEAR_VALUE, color);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, 960, 544); glDisable(GL_BLEND); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+    if (portadaProg) {
+        glUseProgram(portadaProg); glBindTexture(GL_TEXTURE_2D, portadaTex); glDisableVertexAttribArray(2); glEnableVertexAttribArray(0); glEnableVertexAttribArray(1);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 16, q); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 16, q + 2); glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, ix);
+    }
+    glEnable(GL_SCISSOR_TEST);
+    auto caja = [](int x, int y, int w, int h, float r, float g, float b) { glScissor(x, y, w, h); glClearColor(r, g, b, 1); glClear(GL_COLOR_BUFFER_BIT); };
+    caja(238, 22, 484, 16, 0, 0, 0); caja(240, 24, 480, 12, .22f, .18f, .20f); caja(240, 24, (int)(480 * std::min(std::max(parte, 0.f), 1.f)), 12, .88f, .33f, .18f);
+    glDisable(GL_SCISSOR_TEST); vglSwapBuffers(GL_FALSE);
+    glBindFramebuffer(GL_FRAMEBUFFER, marco); glViewport(vista[0], vista[1], vista[2], vista[3]); glClearColor(color[0], color[1], color[2], color[3]); if (mezcla) glEnable(GL_BLEND);
+    glUseProgram(prog); glBindTexture(GL_TEXTURE_2D, tex); glEnableVertexAttribArray(2);
+}
+static void cargaAvanza(uint32_t octetos) {
+    cargaOctetos += octetos; cargaPinta(kParteGraficos + (1 - kParteGraficos) * cargaOctetos / kOctetosCarga);
+}
+static void cargaEmpieza() {
+    portadaSigue = false; if (portadaHilo >= 0) { sceKernelWaitThreadEnd(portadaHilo, nullptr, nullptr); sceKernelDeleteThread(portadaHilo); }
+    if (!portadaPuntos.empty()) {
+        glGenTextures(1, &portadaTex); glBindTexture(GL_TEXTURE_2D, portadaTex); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 960, 544, 0, GL_RGBA, GL_UNSIGNED_BYTE, portadaPuntos.data());
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         const char *o[2] = {"attribute vec2 pos;\nattribute vec2 uv;\nvarying vec2 vUv;\nvoid main() {\ngl_Position = vec4(pos, 0.0, 1.0);\nvUv = uv;\n}\n",
                             "uniform sampler2D s0;\nvarying vec2 vUv;\nvoid main() {\ngl_FragColor = texture2D(s0, vUv);\n}\n"};
-        p = glCreateProgram(); vglSetSemanticBindingMode(VGL_MODE_SHADER_PAIR);
-        for (int i = 0; i < 2; i++) { h[i] = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER); glShaderSource(h[i], 1, &o[i], nullptr); glCompileShader(h[i]); glAttachShader(p, h[i]); }
-        glBindAttribLocation(p, 0, "pos"); glBindAttribLocation(p, 1, "uv"); glLinkProgram(p); glUseProgram(p); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST);
-        glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 16, q); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 16, q + 2);
+        portadaProg = glCreateProgram(); vglSetSemanticBindingMode(VGL_MODE_SHADER_PAIR);
+        for (int i = 0; i < 2; i++) { GLuint h = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER); glShaderSource(h, 1, &o[i], nullptr); glCompileShader(h); glAttachShader(portadaProg, h); glDeleteShader(h); }
+        glBindAttribLocation(portadaProg, 0, "pos"); glBindAttribLocation(portadaProg, 1, "uv"); glLinkProgram(portadaProg); glBindTexture(GL_TEXTURE_2D, 0);
     }
-    for (int i = 0; i < 3; i++) { glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); if (p) glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, ix); vglSwapBuffers(GL_FALSE); }
-    if (p) { glFinish(); glDisableVertexAttribArray(0); glDisableVertexAttribArray(1); glUseProgram(0); glBindTexture(GL_TEXTURE_2D, 0); glDeleteTextures(1, &t); glDeleteProgram(p); glDeleteShader(h[0]); glDeleteShader(h[1]); }
+    std::vector<uint8_t>().swap(portadaPuntos);
+    for (int i = 0; i < 3; i++) cargaPinta(kParteGraficos);
+    glFinish(); if (portadaBloque >= 0) { sceDisplayWaitVblankStart(); sceKernelFreeMemBlock(portadaBloque); portadaBloque = -1; }
+}
+// Antes del primer cuadro del juego: fuera la portada.
+static void cargaTermina() {
+    if (!paqueteAlLeer) return;
+    paqueteAlLeer = nullptr; anota("carga: fin, %u octetos, %.0f ms", (unsigned)cargaOctetos, sceKernelGetProcessTimeWide() / 1000.0);
+    cargaPinta(1); glFinish(); if (portadaProg) { glDeleteProgram(portadaProg); glDeleteTextures(1, &portadaTex); portadaProg = portadaTex = 0; }
 }
 int main() {
     uint32_t fp; __asm__ volatile("vmrs %0, fpscr" : "=r"(fp)); fp &= ~(3u << 24); __asm__ volatile("vmsr fpscr, %0" : : "r"(fp));  // mismos decimales que en PC
@@ -247,13 +293,14 @@ int main() {
     // Los relojes mas altos que se pueden pedir sin plugin: hacen falta para los 60 cuadros (gastan mas bateria).
     scePowerSetArmClockFrequency(444); scePowerSetBusClockFrequency(222); scePowerSetGpuClockFrequency(222); scePowerSetGpuXbarClockFrequency(166);
     leePrueba();
+    cargaAntes();
     vglInitExtended(0, 960, 544, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE);
     {  // lo primero que se pinta debe ser un lienzo: si es la pantalla, en Vita3K los lienzos ya no reciben nada (medido con "banco")
         GLuint t, f; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 16, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glGenFramebuffers(1, &f); glBindFramebuffer(GL_FRAMEBUFFER, f); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
         glViewport(0, 0, 16, 16); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, 960, 544);
     }
-    portada();
+    cargaEmpieza(); paqueteAlLeer = cargaAvanza;
     anota("grafica lista: VRAM %.1f MiB, libre %.1f", mib(vglMemTotal(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_VRAM)));
     if (prueba("prueba.txt").find("banco") != std::string::npos) banco();
     if (!paqueteAbre(BASE "/datos.pak")) { anota("ERROR: falta " BASE "/datos.pak (lo crea el convertidor en el PC)"); sceKernelDelayThread(3000000); sceKernelExitProcess(0); }

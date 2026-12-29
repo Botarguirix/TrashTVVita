@@ -59,10 +59,11 @@ static void adelanta(size_t i) {
     { std::lock_guard<std::mutex> c(cierraCola); primero = i + 1; ultimo = j; cab = i + 1; pedido++; }
     if (!conHilo) { conHilo = plataformaHilo(hiloAdelanto); sinHilo = !conHilo; }  // sin hilo se lee como siempre
 }
+void (*paqueteAlLeer)(uint32_t) = nullptr;
 bool paqueteLee(const std::string &nombre, std::vector<uint8_t> &b) {
     const std::string s = limpio(nombre); const size_t i = desde(s); if (i >= todas.size() || todas[i].nombre != s) return false;
     if (s.compare(0, 15, "content/videos/") == 0) { if (adelantado(i, b)) return true; adelanta(i); }
-    b.resize(todas[i].n); return leeTrozo(archivo, todas[i].pos, b.data(), b.size());
+    b.resize(todas[i].n); if (paqueteAlLeer) paqueteAlLeer(todas[i].n); return leeTrozo(archivo, todas[i].pos, b.data(), b.size());
 }
 bool paqueteExiste(const std::string &nombre) {
     const std::string s = limpio(nombre); size_t i = desde(s); if (i < todas.size() && todas[i].nombre == s) return true;

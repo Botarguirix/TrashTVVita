@@ -12,6 +12,7 @@ struct CabImagen { uint32_t magia, w, h, a, b, pw, ph, tipo, n; };
 
 bool paqueteAbre(const std::string &r);
 bool paqueteHay();
+extern void (*paqueteAlLeer)(uint32_t octetos);                       // para la barra de carga
 bool paqueteLee(const std::string &nombre, std::vector<uint8_t> &b);    // el nombre, con cualquier mezcla de barras y mayusculas
 bool paqueteExiste(const std::string &nombre);                          // archivo o carpeta
 bool paqueteLista(const std::string &carpeta, std::vector<std::string> &v);
