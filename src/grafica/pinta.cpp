@@ -10,6 +10,7 @@
 #include <map>
 
 #include "datos/paquete.h"
+#include "grafica/atajo.h"
 #include "grafica/efectos.h"
 #include "grafica/foto.h"
 #include <unordered_map>
@@ -18,7 +19,7 @@
 
 PintaCuenta pintaCuenta;
 struct Imagen { int w = 0, h = 0, pw = 0, ph = 0, m = -1, tipo = 0; float iw = 0, ih = 0;  // iw, ih: de medida del juego a parte de la imagen guardada
-    GLuint id = 0, marco = 0; bool viva = false, lienzo = false, conserva = false; std::string ruta; int veces = 1; std::vector<uint8_t> negro; };
+    GLuint id = 0, marco = 0; bool viva = false, lienzo = false, conserva = false, limpiar = false, basto = false, mitad = false; uint32_t color = 0; std::string ruta; int veces = 1; std::vector<uint8_t> negro; };
 static std::vector<Imagen> imgs(1);
 static std::vector<int> libres;
 static int panA, panB, virA = 1024, virB = 768;  // pantalla real y la que cree tener el juego
@@ -26,6 +27,7 @@ static float escala = 1;
 static double bytes;
 static int actual = 0;                            // lienzo en uso; 0: pantalla
 static int uniTex[8], uniMue[8] = {1, 3, 3, 3, 3, 3, 3, 3};
+static bool atado, panLimpiar; static uint32_t panColor;  // el lienzo no se pone (ni se borra) hasta que se pinta algo: cambiar de lienzo cuesta 1-2 ms en la Vita
 static std::vector<GLuint> marcosLibres; static int marcos;
 #ifndef VITA
 static GLuint marcoPan, texPan;  // en PC la pantalla es otro lienzo, para poder leerla aunque la ventana no se vea
@@ -36,10 +38,11 @@ static const char *const kVert = "attribute vec2 pos;\nattribute vec2 uv;\nattri
     "void main() {\ngl_Position = vec4(pos * esc.xy + esc.zw, 0.0, 1.0);\nvUv = uv;\nvCol = col;\n}\n";
 static const char *const kLiso = "uniform sampler2D s0;\nvarying vec2 vUv;\nvarying vec4 vCol;\nvoid main() {\ngl_FragColor = texture2D(s0, vUv) * vCol;\n}\n";
 struct Prog { GLuint id = 0; GLint esc = -1, c[32]; float puesta[4] = {}; };
-static Prog liso;
+static Prog llano, liso;
 static std::map<const EfectoDef *, Prog> progs;
 struct Efecto { const EfectoDef *d; std::vector<std::vector<float>> v; std::vector<const float *> p; bool vivo; };
 static std::vector<Efecto> efectos(1);
+static const char *const kLlano = "uniform sampler2D s0;\nvarying vec2 vUv;\nvoid main() {\ngl_FragColor = texture2D(s0, vUv);\n}\n", *const kVertLlano = "attribute vec2 pos;\nattribute vec2 uv;\nattribute vec4 col;\nuniform vec4 esc;\nvarying vec2 vUv;\nvoid main() {\ngl_Position = vec4(pos * esc.xy + esc.zw, 0.0, 1.0);\nvUv = uv;\n}\n";
 static GLuint enUso = 0;
 
 static GLuint sombra(GLenum t, const char *s) {
@@ -63,7 +66,7 @@ static void guarda(GLuint h, GLenum t, uint32_t k) {
     if (FILE *f = fopen(sitio(k, t).c_str(), "wb")) { fwrite(b.data(), 1, (size_t)n + 8, f); fclose(f); }
 }
 #endif
-static Prog programa(const char *f, unsigned cons, unsigned mue, const char *nom) {
+static Prog programa(const char *f, unsigned cons, unsigned mue, const char *nom, const char *kVert = ::kVert) {
 #ifdef VITA
     vglSetSemanticBindingMode(VGL_MODE_SHADER_PAIR);
 #endif
@@ -106,6 +109,19 @@ static void deshace(const Imagen &i, const uint8_t *d, std::vector<uint32_t> &o)
         for (int j = 0; j < 3; j++) { e[2][j] = (2 * e[0][j] + e[1][j]) / 3; e[3][j] = (e[0][j] + 2 * e[1][j]) / 3; }
         for (int j = 0; j < 4; j++) c[j] = (uint32_t)(e[j][0] | e[j][1] << 8 | e[j][2] << 16);
         for (int j = 0; j < 16; j++) o[(size_t)(y + (j >> 2)) * i.pw + x + (j & 3)] = c[k >> 2 * j & 3] | (uint32_t)a[j] << 24;
+    }
+}
+// Que puntos no tienen rojo, sin deshacer la imagen entera (30 ms por fotograma en la Vita).
+static void sinRojo(Imagen &i, const uint8_t *d) {
+    const size_t n = (size_t)i.pw * i.ph; i.negro.assign((n + 7) / 8, 0); auto pon1 = [&](size_t j) { i.negro[j >> 3] |= 1 << (j & 7); };
+    if (i.tipo == I_RGBA) { for (size_t j = 0; j < n; j++) if (!d[j * 4]) pon1(j); return; }
+    if (i.tipo == I_PALETA) { for (size_t j = 0; j < n; j++) if (!d[d[1024 + j] * 4]) pon1(j); return; }
+    for (int y = 0; y < i.ph; y += 4) for (int x = 0; x < i.pw; x += 4) {
+        if (i.tipo == I_DXT5) d += 8;
+        const int a = d[1] >> 3, b = d[3] >> 3; uint32_t k; memcpy(&k, d + 4, 4); d += 8;  // rojo de 5 bits: es cero solo si lo son los cinco
+        if (a && b) continue;   // los dos extremos con rojo: ningun punto a cero
+        const int ra = a << 3 | a >> 2, rb = b << 3 | b >> 2; const bool cero[4] = {!ra, !rb, (2 * ra + rb) / 3 == 0, (ra + 2 * rb) / 3 == 0};
+        for (int j = 0; j < 16; j++) if (cero[k >> 2 * j & 3]) pon1((size_t)(y + (j >> 2)) * i.pw + x + (j & 3));
     }
 }
 static double pesa(const Imagen &i) { return (double)i.pw * i.ph * (i.tipo == I_RGBA ? 4 : i.tipo == I_DXT1 ? .5 : 1) + (i.tipo == I_PALETA ? 1024 : 0); }
@@ -161,19 +177,20 @@ bool texNegro(int t, int n) {
     const int a = std::min(i.pw - 1, (int)((x + .5f) * i.iw * i.pw)), b = std::min(i.ph - 1, (int)((y + .5f) * i.ih * i.ph)); const size_t j = (size_t)b * i.pw + a;
     return i.negro[j >> 3] >> (j & 7) & 1;
 }
+CargaImagenes cargaImagenes;
 int texCarga(const std::string &r) {
     std::vector<uint8_t> b; size_t p; int w, h; const uint8_t *d;
     if (paqueteHay()) {
         // La misma imagen pedida por dos sitios (los dos mundos de un nivel) se guarda una vez.
         auto ya = cargadas.find(r); if (ya != cargadas.end()) { imgs[ya->second].veces++; return ya->second; }
-        CabImagen c; if (!leeDatos(r + ".xnb", b) || b.size() < sizeof c) { anota("AVISO: falta %s", r.c_str()); return 0; }
-        memcpy(&c, b.data(), sizeof c); if (c.magia != kMagiaImagen || sizeof c + c.n > b.size()) { anota("AVISO: imagen rota: %s", r.c_str()); return 0; }
+        const int32_t m0 = plataformaMicros(); CabImagen c; if (!leeDatos(r + ".xnb", b) || b.size() < sizeof c) { anota("AVISO: falta %s", r.c_str()); return 0; }
+        const int32_t m1 = plataformaMicros(); memcpy(&c, b.data(), sizeof c); if (c.magia != kMagiaImagen || sizeof c + c.n > b.size()) { anota("AVISO: imagen rota: %s", r.c_str()); return 0; }
         int k = hueco(); Imagen &i = imgs[k]; i = Imagen(); i.w = c.w; i.h = c.h; i.pw = c.pw; i.ph = c.ph; i.tipo = c.tipo; i.viva = true; i.ruta = r;
         i.iw = (float)c.a / ((float)c.w * c.pw); i.ih = (float)c.b / ((float)c.h * c.ph); crea(i, b.data() + sizeof c); cargadas[r] = k;
         if (strncasecmp(r.c_str(), "Content/videos/", 15) == 0) {
-            std::vector<uint32_t> px; deshace(i, b.data() + sizeof c, px); i.negro.assign((px.size() + 7) / 8, 0);
-            for (size_t j = 0; j < px.size(); j++) if (!(px[j] & 255)) i.negro[j >> 3] |= 1 << (j & 7);
+            sinRojo(i, b.data() + sizeof c);
         }
+        cargaImagenes.n++; cargaImagenes.lee += m1 - m0; cargaImagenes.crea += plataformaMicros() - m1;
         return k;
     }
     if (!xnb(r, b, p) || !(d = lamina(b, p, w, h))) return 0;
@@ -217,7 +234,13 @@ static void aPantalla() {
 #endif
     glViewport(0, 0, panA, panB);
 }
-static void vuelve() { if (actual) { aMarco(imgs[actual]); glViewport(0, 0, imgs[actual].pw, imgs[actual].ph); } else aPantalla(); }
+static void borra(uint32_t c) { glClearColor((c & 255) / 255.f, (c >> 8 & 255) / 255.f, (c >> 16 & 255) / 255.f, (c >> 24) / 255.f); glClear(GL_COLOR_BUFFER_BIT); }
+static void vuelve() { atado = false; }
+static void prepara() {
+    if (!atado) { if (actual) { aMarco(imgs[actual]); glViewport(0, 0, imgs[actual].pw, imgs[actual].ph); } else aPantalla(); atado = true; }
+    bool &l = actual ? imgs[actual].limpiar : panLimpiar; if (l) { l = false; borra(actual ? imgs[actual].color : panColor); }
+}
+static void alDia(Imagen &i) { if (!i.limpiar) return; i.limpiar = false; aMarco(i); glViewport(0, 0, i.pw, i.ph); borra(i.color); atado = false; }  // se va a leer un lienzo borrado y sin pintar
 // Lee y escribe con las medidas del juego aunque la imagen se guarde a la escala de la pantalla. Ida y vuelta deja lo mismo.
 void texLee(int t, int x, int y, int w, int h, uint32_t *d) {
     if (t && !imgs[t].ruta.empty()) {
@@ -237,7 +260,7 @@ void texLee(int t, int x, int y, int w, int h, uint32_t *d) {
     const float kx = t ? (float)pw / imgs[t].w : (float)panA / virA, ky = t ? (float)ph / imgs[t].h : (float)panB / virB;
     const int x0 = (int)((x + .5f) * kx), x1 = std::min(pw - 1, (int)((x + w - .5f) * kx)), y0 = (int)((y + .5f) * ky), y1 = std::min(ph - 1, (int)((y + h - .5f) * ky)), a = x1 - x0 + 1;
     std::vector<uint32_t> b((size_t)a * (y1 - y0 + 1));
-    glFinish(); if (t) aMarco(imgs[t]); else aPantalla();
+    if (t) { alDia(imgs[t]); aMarco(imgs[t]); } else { if (panLimpiar) { panLimpiar = false; aPantalla(); borra(panColor); } aPantalla(); } glFinish();
     glReadPixels(x0, t ? y0 : ph - 1 - y1, a, y1 - y0 + 1, GL_RGBA, GL_UNSIGNED_BYTE, b.data()); vuelve();
     for (int j = 0; j < h; j++) {
         int q = std::min(y1, (int)((y + j + .5f) * ky)); q = t ? q - y0 : y1 - q;
@@ -250,31 +273,59 @@ void texPon(int t, int x, int y, int w, int h, const uint32_t *d) {
     if (x1 <= x0 || y1 <= y0) return;
     std::vector<uint32_t> b((size_t)(x1 - x0) * (y1 - y0));
     for (int q = y0; q < y1; q++) for (int p = x0; p < x1; p++) b[(size_t)(q - y0) * (x1 - x0) + p - x0] = d[(size_t)std::clamp((int)((q + .5f) * ky) - y, 0, h - 1) * w + std::clamp((int)((p + .5f) * kx) - x, 0, w - 1)];
-    hazla(i); glFinish(); pon(7, i.id); glTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, x1 - x0, y1 - y0, GL_RGBA, GL_UNSIGNED_BYTE, b.data()); pintaCuenta.subidas++;
+    alDia(i); hazla(i); glFinish(); pon(7, i.id); glTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, x1 - x0, y1 - y0, GL_RGBA, GL_UNSIGNED_BYTE, b.data()); pintaCuenta.subidas++;
 }
 
 // ---- lienzos ----
 static std::string vuelca; static int volcados;   // pruebas: guarda en PNG cada lienzo segun se termina
 void pintaVuelca(const std::string &dir) { vuelca = dir; volcados = 0; }
 static void vuelcaUno() {
+    prepara();
     const int w = actual ? imgs[actual].pw : panA, h = actual ? imgs[actual].ph : panB; std::vector<uint8_t> b((size_t)w * h * 4);
     glFinish(); glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, b.data()); char n[40]; snprintf(n, sizeof n, "/l%02d_%d_%dx%d.png", volcados++, actual, w, h);
     double m = 0, a = 0; for (size_t i = 0; i < b.size(); i++) (i % 4 == 3 ? a : m) += b[i];
     anota("lienzo %s: color medio %.1f, opacidad %.1f", n, m / (w * h * 3), a / (w * h)); guardaPng((vuelca + n).c_str(), b.data(), w, h);
 }
+// Pruebas: cuanto tarda la grafica en cada lienzo del cuadro (glFinish al cambiar) y que se pinta en el.
+struct Tramo { double ms = 0; int veces = 0; std::string que; }; static std::vector<Tramo> tramos; static int tramo, midiendo, medidos; static double (*reloj)() = nullptr, tAntes; static std::map<std::string, std::pair<int, double>> cosas;
+int pruebaVariante = -1, pruebaVariantes;  // pruebas: con "variantes", cada medida quita una pieza distinta
+void pintaMide(int cuadros, double (*ms)()) {
+    if (pruebaVariantes) { pruebaVariante++; anota("variante %d", pruebaVariante); }
+    double lz = 0; for (auto &i : imgs) if (i.viva && i.id && i.lienzo) lz += pesa(i);
+    anota("lienzos: %.1f MiB de %.1f", lz / 1048576, bytes / 1048576);
+    for (auto &i : imgs) if (i.viva && i.id && (i.lienzo || pesa(i) > 1e6)) anota("  %s%dx%d tipo %d de %dx%d %s", i.lienzo ? "lienzo " : "", i.pw, i.ph, i.tipo, i.w, i.h, i.ruta.c_str());
+    midiendo = cuadros; medidos = 0; reloj = ms; tramos.clear(); }
+static void tramoFin() {
+    if (!midiendo || !reloj) return;
+    prepara(); glFinish(); const double h = reloj(); if ((int)tramos.size() <= tramo) tramos.resize(tramo + 1); Tramo &x = tramos[tramo++]; x.ms += h - tAntes; x.veces++; tAntes = h;
+    if (x.que.empty() || medidos + 1 == midiendo) { char b[120]; snprintf(b, sizeof b, "%s %dx%d:", actual ? "lienzo" : "pantalla", actual ? imgs[actual].pw : panA, actual ? imgs[actual].ph : panB); x.que = b; for (auto &c : cosas) { snprintf(b, sizeof b, " %s x%d %.0f%%;", c.first.c_str(), c.second.first, c.second.second * 100); x.que += b; } }
+    cosas.clear();
+}
 void lienzo(int t) {
     if (t == actual && t == 0) return;
+    if (!cosas.empty()) tramoFin();
     if (!vuelca.empty()) vuelcaUno();
     actual = t; vuelve(); pintaCuenta.lienzos++;
-    if (t && !imgs[t].conserva) { glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT); }
+    if (t && !imgs[t].conserva) { imgs[t].limpiar = true; imgs[t].color = 0; }
 }
-void limpiaLienzo(uint32_t c) { glClearColor((c & 255) / 255.f, (c >> 8 & 255) / 255.f, (c >> 16 & 255) / 255.f, (c >> 24) / 255.f); glClear(GL_COLOR_BUFFER_BIT); }
+void limpiaLienzo(uint32_t c) {
+    if (!actual) { panLimpiar = true; panColor = c; return; }
+    Imagen &i = imgs[actual]; i.limpiar = true; i.color = c;
+    if (i.basto && !i.mitad) {  // solo guarda luces suaves: con la mitad de puntos por lado basta
+        i.mitad = true; if (i.marco) marcosLibres.push_back(i.marco);
+        if (i.id) { glDeleteTextures(1, &i.id); bytes -= pesa(i); }
+        for (int &m : uniTex) if (m == actual) m = 0;
+        i.marco = i.id = 0; i.pw = (i.pw / 2 + 7) & ~7; i.ph /= 2; atado = false;
+    }
+    // El lienzo que nace gris es el mapa de la curvatura y las ondas: cambia despacio y con la mitad de puntos basta.
+    if (c == 0xff808080u && !i.id && atajoEfecto) { i.pw = (i.pw / 2 + 7) & ~7; i.ph /= 2; }
+}
 void pantallaMide(int w, int h) { virA = w; virB = h; anota("el juego cree tener una pantalla de %dx%d", w, h); }
 void unidad(int i, int t) { if (i >= 0 && i < 8) uniTex[i] = t; }
 void muestreo(int i, int m) { if (i >= 0 && i < 8) uniMue[i] = m; }
 static void ata(int u, int t, int m) {
     if (!t) { pon(u, 0); return; }
-    Imagen &i = imgs[t]; hazla(i); pon(u, i.id);
+    Imagen &i = imgs[t]; if (i.limpiar && t != actual) alDia(i); hazla(i); pon(u, i.id);
     if (i.m == m) return;
     i.m = m; const int f = m & 1 ? GL_LINEAR : GL_NEAREST, r = m & 2 ? GL_REPEAT : GL_CLAMP_TO_EDGE;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
@@ -282,7 +333,7 @@ static void ata(int u, int t, int m) {
 }
 
 // ---- tandas ----
-struct Vert { float x, y, u, v; uint32_t c; };
+bool (*atajoEfecto)(const char *, const float *const *, std::vector<Vert> &, Atajo &); static std::map<const char *, Prog> rapidos;
 struct Tanda { int tex, n; };
 struct Lote { std::vector<Vert> v; std::vector<Tanda> t; bool vivo = false; };
 static std::vector<Lote> lotes(1);
@@ -322,30 +373,45 @@ void loteAcaba(int l, int mz, int muestra, int plantilla, int, int efecto) {
     if (plantilla) { static bool dicho = false; if (!dicho) { dicho = true; anota("PENDIENTE: dibujo con plantilla (pantalla partida)"); } }
     if (o.v.empty()) return;
     const Efecto *e = efecto > 0 && efecto < (int)efectos.size() && efectos[efecto].vivo ? &efectos[efecto] : nullptr;
-    Prog &p = e ? progs[e->d] : liso;
+    Atajo at; const bool corto = e && atajoEfecto && o.t.size() == 1 && atajoEfecto(e->d->nombre, e->p.data(), o.v, at); if (corto) o.t[0].n = (int)o.v.size() / 4;
+    if (corto) for (int i = 1; i < 8; i++) if (at.bastos >> i & 1 && uniTex[i] && imgs[uniTex[i]].lienzo) imgs[uniTex[i]].basto = true;
+    if (corto && !rapidos.count(at.frag)) { rapidos[at.frag] = programa(at.frag, at.cons, at.muestras, e->d->nombre, at.vert); enUso = 0; }
+    Prog &p = corto ? rapidos[at.frag] : e ? progs[e->d] : liso; const unsigned muestras = corto ? at.muestras : e ? e->d->muestras : 1;
     if (enUso != p.id) { glUseProgram(p.id); enUso = p.id; }
     const float A = actual ? (float)imgs[actual].w : (float)virA, B = actual ? (float)imgs[actual].h : (float)virB;
     const float esc[4] = {2 / A, actual ? 2 / B : -2 / B, -1, actual ? -1.f : 1.f};  // los lienzos se guardan con la fila 0 abajo: asi se leen igual que una imagen
     if (memcmp(esc, p.puesta, sizeof esc)) { glUniform4fv(p.esc, 1, esc); memcpy(p.puesta, esc, sizeof esc); }
     if (e) {
         pintaCuenta.efectos++;
-        static double c[32][4]; memset(c, 0, sizeof c); e->d->calcula(e->p.data(), c);
-        for (int i = 0; i < 32; i++) if (p.c[i] >= 0) { const float f[4] = {(float)c[i][0], (float)c[i][1], (float)c[i][2], (float)c[i][3]}; glUniform4fv(p.c[i], 1, f); }
-        for (int i = 1; i < 8; i++) if (e->d->muestras >> i & 1) {
-            int m = uniMue[i]; for (int j = 1; j < 8; j++) if (e->d->muestras >> j & 1 && uniTex[j] == uniTex[i]) m |= uniMue[j] & 2;
+        static double c[32][4];
+        if (corto) { for (int i = 0; i < 4; i++) if (p.c[i] >= 0) glUniform4fv(p.c[i], 1, at.c[i]); }
+        else { memset(c, 0, sizeof c); e->d->calcula(e->p.data(), c); }
+        if (!corto) for (int i = 0; i < 32; i++) if (p.c[i] >= 0) { const float f[4] = {(float)c[i][0], (float)c[i][1], (float)c[i][2], (float)c[i][3]}; glUniform4fv(p.c[i], 1, f); }
+        for (int i = 1; i < 8; i++) if (muestras >> i & 1) {
+            int m = uniMue[i]; for (int j = 1; j < 8; j++) if (muestras >> j & 1 && uniTex[j] == uniTex[i]) m |= uniMue[j] & 2;
             ata(i, uniTex[i], m);
         }
     }
     const int sc = mz & 15, dc = mz >> 4 & 15, fc = mz >> 8 & 15, sa = mz >> 12 & 15, da = mz >> 16 & 15, fa = mz >> 20 & 15;
     if (sc == 0 && dc == 1 && sa == 0 && da == 1 && !fc && !fa) glDisable(GL_BLEND);
     else { glEnable(GL_BLEND); glBlendFuncSeparate(factor(sc), factor(dc), factor(sa), factor(da)); glBlendEquationSeparate(cuenta(fc), cuenta(fa)); }
+    if (midiendo) {
+        double s = 0; for (size_t i = 0; i + 3 < o.v.size(); i += 4) { const Vert *q = &o.v[i]; float a0 = 1e9f, a1 = -1e9f, b0 = 1e9f, b1 = -1e9f; for (int k = 0; k < 4; k++) { a0 = std::min(a0, q[k].x); a1 = std::max(a1, q[k].x); b0 = std::min(b0, q[k].y); b1 = std::max(b1, q[k].y); } s += std::max(0.f, std::min(a1, A) - std::max(a0, 0.f)) * std::max(0.f, std::min(b1, B) - std::max(b0, 0.f)) / (A * B); }
+        char b[60]; snprintf(b, sizeof b, "%s/%06x", e ? e->d->nombre : "liso", mz & 0xffffff); auto &c = cosas[b]; c.first += (int)o.t.size(); c.second += s;
+    }
     const Vert *v = o.v.data();
     for (const Tanda &t : o.t) {
         // El modo va con la imagen: si la misma esta tambien en otra unidad que la repite (la nieve al cambiar de nivel), se repite en las dos.
         int m0 = muestra; if (e) for (int i = 1; i < 8; i++) if (e->d->muestras >> i & 1 && uniTex[i] == t.tex) m0 |= uniMue[i] & 2;
         ata(0, t.tex, m0);
+        if (!e) {   // los dibujos grandes sin tinte van con un programa que cuesta menos de la mitad por punto
+            bool blanco = true; float s = 0; for (int i = 0; blanco && i < t.n * 4; i += 4) { const Vert *q = v + i; blanco = (q[0].c & q[1].c & q[2].c & q[3].c) == 0xffffffffu; s += std::fabs((q[2].x - q[0].x) * (q[2].y - q[0].y)); }
+            Prog &z = blanco && s > A * B * .04f ? llano : liso;
+            if (enUso != z.id) { glUseProgram(z.id); enUso = z.id; if (memcmp(esc, z.puesta, sizeof esc)) { glUniform4fv(z.esc, 1, esc); memcpy(z.puesta, esc, sizeof esc); } }
+        }
         for (int n = t.n; n > 0;) {
             const int k = std::min(n, kMax);
+            prepara();
             glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vert), &v->x); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vert), &v->u); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vert), &v->c);
             glDrawElements(GL_TRIANGLES, k * 6, GL_UNSIGNED_SHORT, indices.data());
             v += k * 4; n -= k; pintaCuenta.tandas++; pintaCuenta.cuadros += k;
@@ -436,12 +502,18 @@ void pintaInicia(int a, int b) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glGenFramebuffers(1, &marcoPan); glBindFramebuffer(GL_FRAMEBUFFER, marcoPan); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texPan, 0);
 #endif
-    liso = programa(kLiso, 0, 1, "liso");
+    liso = programa(kLiso, 0, 1, "liso"); llano = programa(kLlano, 0, 1, "llano", kVertLlano);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glEnableVertexAttribArray(2);
     aPantalla(); if (GLenum e = glGetError()) anota("ERROR: grafica sin preparar (%x)", e);
 }
-void pintaEmpieza() { pintaCuenta = PintaCuenta(); actual = 0; aPantalla(); }
+void pintaEmpieza() { pintaCuenta = PintaCuenta(); actual = 0; atado = false; if (midiendo) { glFinish(); tramo = 0; cosas.clear(); tAntes = reloj(); } }
 void pintaAcaba() {
+    prepara();
+    if (midiendo) {
+        tramoFin();
+        if (++medidos == 1 && midiendo > 2) for (auto &t : tramos) { t.ms = 0; t.veces = 0; }  // el primero puede llevar un programa por estrenar
+        if (medidos == midiendo) { double s = 0; for (auto &t : tramos) { anota("tramo %d: %.2f ms %s", (int)(&t - &tramos[0]), t.ms / std::max(t.veces, 1), t.que.c_str()); s += t.ms / std::max(t.veces, 1); } anota("tramos: %.2f ms en total, media de %d cuadros", s, midiendo); midiendo = 0; }
+    }
     if (GLenum e = glGetError()) { static int n = 0; if (n++ < 20) anota("ERROR grafico %x", e); }
 #ifndef VITA
     glBindFramebuffer(GL_READ_FRAMEBUFFER, marcoPan); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
@@ -449,7 +521,7 @@ void pintaAcaba() {
 #endif
 }
 void pintaFoto(std::vector<uint8_t> &r) {
-    std::vector<uint8_t> b((size_t)panA * panB * 4); r.resize(b.size()); glFinish(); aPantalla(); glReadPixels(0, 0, panA, panB, GL_RGBA, GL_UNSIGNED_BYTE, b.data());
+    std::vector<uint8_t> b((size_t)panA * panB * 4); r.resize(b.size()); prepara(); glFinish(); aPantalla(); atado = false; glReadPixels(0, 0, panA, panB, GL_RGBA, GL_UNSIGNED_BYTE, b.data());
     for (int y = 0; y < panB; y++) memcpy(&r[(size_t)y * panA * 4], &b[(size_t)(panB - 1 - y) * panA * 4], (size_t)panA * 4);
     for (size_t i = 3; i < r.size(); i += 4) r[i] = 255;
 }

@@ -61,7 +61,7 @@ int plataformaEmpieza() {
     mandos[0].botones = b & 0xffff; mandos[0].ejes[5] = b & 0x400000 ? 1.f : 0.f; mandos[0].ejes[4] = b & 0x800000 ? 1.f : 0.f;
     t0 = Reloj::now(); mide = perfil; return 1;
 }
-static int volcar = -1; static FILE *wav; static double msMezcla, maxMezcla;
+static int volcar = -1, medir = -1; static FILE *wav; static double msMezcla, maxMezcla;
 static void graba() {  // sin tarjeta de sonido: lo de cada cuadro, a un archivo
     if (!wav) return;
     int16_t b[735 * 2]; while (sonidoCarga()) {}
@@ -72,24 +72,27 @@ static void cierraWav() {
     const uint32_t n = (uint32_t)ftell(wav) - 44; uint32_t c[11] = {0x46464952, n + 36, 0x45564157, 0x20746d66, 16, 0x20001, kSalida, kSalida * 4, 0x100004, 0x61746164, n};
     fseek(wav, 0, SEEK_SET); fwrite(c, 1, 44, wav); fclose(wav); wav = nullptr; anota("sonido: mezcla %.3f ms de media, %.3f como mucho", msMezcla / std::max(1, cuadro), maxMezcla);
 }
-void plataformaMitad() { mide = false; t1 = Reloj::now(); pintaVuelca(cuadro == volcar ? dirFotos : ""); }
+void plataformaMitad() { mide = false; if (cuadro == medir) pintaMide(20, [] { return SDL_GetPerformanceCounter() * 1000.0 / SDL_GetPerformanceFrequency(); }); t1 = Reloj::now(); pintaVuelca(cuadro == volcar ? dirFotos : ""); }
 void plataformaAcaba() {
     graba(); t2 = Reloj::now(); const double l = ms(t0, t1), p = ms(t1, t2); sLog += l; sPin += p; mLog = std::max(mLog, l); mPin = std::max(mPin, p); nCua++;
     if (!guion.empty() && cuadro % 50 == 0) anota("donde %d: %s", cuadro, donde_juego().c_str());
     if (cuadro % 300 == 0) {
         anota("cuadro %d: logica %.2f ms (max %.1f), dibujo %.2f ms (max %.1f) | %d tandas, %d cuadros, %d lienzos, %d efectos | imagenes %.1f MiB | objetos %.1f MiB, %u, %d limpiezas", cuadro, sLog / nCua, mLog, sPin / nCua, mPin,
               pintaCuenta.tandas, pintaCuenta.cuadros, pintaCuenta.lienzos, pintaCuenta.efectos, pintaBytes(), memoria.bytes / 1048576.0, (unsigned)memoria.objetos, memoria.limpiezas);
-        if (wav) { const EstadoSonido x = sonidoEstado(); anota("sonido: %d voces, %d mezcladas, %d musicas, %d tarde", x.voces, x.mezcladas, x.flujos, x.tarde); }
+        if (wav) { anota("voces filtradas por tanda: %.1f", sonidoPartes[7] / 300.0); sonidoPartes[7] = 0; const EstadoSonido x = sonidoEstado(); anota("sonido: %d voces, %d mezcladas, %d musicas, %d tarde", x.voces, x.mezcladas, x.flujos, x.tarde); }
         sLog = sPin = mLog = mPin = 0; nCua = 0;
     }
     if (fotos.count(cuadro)) { std::vector<uint8_t> f; pintaFoto(f); char n[300]; snprintf(n, sizeof n, "%s/f%05d.png", dirFotos.c_str(), cuadro); if (!guardaPng(n, f.data(), A, B)) anota("no se pudo guardar %s", n); }
     if (ver) SDL_GL_SwapWindow(ventana);
 }
 // ---- perfil: cada medio milisegundo se mira por donde va el juego ----
-static std::vector<uint64_t> muestras; static HANDLE principal;
+static std::vector<uint64_t> muestras; static HANDLE principal; static int perfilDesde = 420;
 static DWORD WINAPI espia(void *) {
     timeBeginPeriod(1);
-    for (;;) { Sleep(1); if (!mide || cuadro < 420) continue; CONTEXT c; c.ContextFlags = CONTEXT_CONTROL; SuspendThread(principal); if (GetThreadContext(principal, &c)) muestras.push_back(c.Rip); ResumeThread(principal); }
+    if (auto f = (UINT(WINAPI *)(UINT))(void *)GetProcAddress(LoadLibraryA("winmm.dll"), "timeBeginPeriod")) f(1);
+    // Espera activa y a ratos desiguales: con Sleep las muestras caian siempre cuando el juego tambien dormia.
+    for (unsigned z = 1;;) { z = z * 1664525 + 1013904223; LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); do QueryPerformanceCounter(&b); while ((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart < 60 + (z >> 26)); if (!mide || cuadro < perfilDesde) continue;
+        CONTEXT c; c.ContextFlags = CONTEXT_CONTROL; SuspendThread(principal); if (GetThreadContext(principal, &c)) muestras.push_back(c.Rip); ResumeThread(principal); }
 }
 static LONG WINAPI caida(EXCEPTION_POINTERS *e) {  // de donde viene una caida: tools/perfil.py --pila <registro> <exe>
     const uint64_t b = (uint64_t)GetModuleHandle(nullptr); anota("CAIDA %lx en %llx (dato %llx), cuadro %d", e->ExceptionRecord->ExceptionCode, (unsigned long long)(e->ContextRecord->Rip - b), (unsigned long long)e->ExceptionRecord->ExceptionInformation[1], cuadro);
@@ -134,7 +137,9 @@ int main(int n, char **v) {
         else if (o == "--pak") { if (!paqueteAbre(a)) { printf("no se puede abrir %s\n", a); return 1; } }
         else if (o == "--wav") { wav = fopen(a, "wb"); sonidoCuenta = true; if (wav) fseek(wav, 44, SEEK_SET); }
         else if (o == "--perfil") { perfil = a; muestras.reserve(1 << 20); DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &principal, 0, FALSE, DUPLICATE_SAME_ACCESS); CreateThread(nullptr, 0, espia, nullptr, 0, nullptr); }
+        else if (o == "--perfil-desde") perfilDesde = atoi(a);
         else if (o == "--volcar") volcar = atoi(a);
+        else if (o == "--medir") medir = atoi(a);
         else if (o == "--nivel") nivel_prueba = atoi(a);
         else if (o == "--registro") registro = fopen(a, "w");
         else { printf("opcion rara: %s\n", o.c_str()); return 1; }
@@ -153,3 +158,7 @@ int main(int n, char **v) {
     if (perfil) { mide = false; if (FILE *f = fopen(perfil, "w")) { fprintf(f, "%llx\n", (unsigned long long)GetModuleHandle(nullptr)); for (uint64_t m : muestras) fprintf(f, "%llx\n", (unsigned long long)m); fclose(f); } }
     cierraWav(); fflush(nullptr); _Exit(0);
 }
+int32_t plataformaMicros() { LARGE_INTEGER f, a; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); return (int32_t)(a.QuadPart * 1000000 / f.QuadPart); }
+void plataformaDuerme(int us) { Sleep((us + 999) / 1000); }
+static DWORD WINAPI deFondo(void *f) { ((void (*)())f)(); return 0; }
+bool plataformaHilo(void (*f)()) { return CreateThread(nullptr, 0, deFondo, (void *)f, 0, nullptr); }

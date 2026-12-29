@@ -11,14 +11,20 @@
 #include "audio/formato.h"
 #include "datos/paquete.h"
 #include "rt/plataforma.h"
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#define ACOTA16(y) __builtin_arm_ssat(y, 16)
+#else
+#define ACOTA16(y) ((y) < -32768 ? -32768 : (y) > 32767 ? 32767 : (y))
+#endif
 
 bool sonidoCuenta = false;
 static Banco banco; static std::vector<FichaOnda> fichas; static bool abierto;
 static Trozos *archivo; static uint64_t base;
 
-// ---- ondas: las cortas, enteras en memoria; las largas se van leyendo mientras suenan ----
+// ---- ondas: las cortas, enteras en memoria y ya descomprimidas; las largas se van leyendo mientras suenan ----
 constexpr uint32_t kLarga = 1200 * 1024, kTrozo = 32 * 1024, kAnillo = 4 * kTrozo;
-static std::vector<uint8_t *> cortas; static std::vector<std::atomic<uint8_t>> lista; static std::vector<uint32_t> orden; static size_t porOrden; static std::atomic<int> octetos{0};
+static std::vector<int16_t *> cortas; static std::vector<std::atomic<uint8_t>> lista; static std::vector<uint32_t> orden; static size_t porOrden; static std::atomic<int> octetos{0};
 struct Flujo {
     std::atomic<int> uso{0};  // 0 libre, 1 en marcha, 2 el juego ya no lo quiere
     std::atomic<uint32_t> escrito{0}, leido{0}; std::atomic<bool> fin{false};
@@ -51,6 +57,22 @@ bool sonidoAbre() {
     anota("sonido: %d avisos, %d ondas cortas (%.1f MiB)", (int)banco.avisos.size(), (int)orden.size(), tot / 1048576.0);
     std::atomic_thread_fence(std::memory_order_release); return abierto = true;
 }
+static inline void grupo(const uint8_t *b, int *h, int16_t *s, int paso) {
+    const int f = std::min(b[0] >> 4, 4), d = 12 - std::min(b[0] & 15, 12), c1 = kFiltro[f][0], c2 = kFiltro[f][1]; int h1 = h[0], h2 = h[1];
+    b += 2;
+    for (int i = 0; i < (int)kGrupo; i += 2, b++, s += 2 * paso) {  // de dos en dos: h2 y h1 se turnan sin copiarse
+        const int q = *b; int y = ((int)((uint32_t)q << 28) >> 28) * (1 << d) + ((h1 * c1 + h2 * c2 + 32) >> 6); h2 = ACOTA16(y); s[0] = (int16_t)h2;
+        y = ((int)((uint32_t)q << 24) >> 28) * (1 << d) + ((h2 * c1 + h1 * c2 + 32) >> 6); h1 = ACOTA16(y); s[paso] = (int16_t)h1;
+    }
+    h[0] = h1; h[1] = h2;
+}
+// Descomprimir en cada repeticion era lo que mas costaba: se hace una vez, al cargar. Tras el final va el primer punto, para dar la vuelta sin mirar.
+static int16_t *descomprime(const uint8_t *b, const FichaOnda &o) {
+    const uint32_t c = o.canales, gs = std::min<uint32_t>((o.muestras + kGrupo - 1) / kGrupo, o.n / (kOctGrupo * c));
+    int16_t *p = (int16_t *)calloc((size_t)std::max<uint32_t>(o.muestras, gs * kGrupo) + 4, 2 * c); if (!p) return nullptr;
+    int h[2][2] = {}; for (uint32_t k = 0; k < gs; k++) for (uint32_t i = 0; i < c; i++) grupo(b + (k * c + i) * kOctGrupo, h[i], p + k * kGrupo * c + i, (int)c);
+    memcpy(p + (size_t)o.muestras * c, p, 2 * c); return p;
+}
 bool sonidoCarga() {
     if (!abierto) return false;
     Flujo *f = nullptr; uint32_t peor = kAnillo - kTrozo + 1;
@@ -68,52 +90,178 @@ bool sonidoCarga() {
     if (porOrden >= orden.size()) return false;
     const uint32_t i = orden[porOrden++]; const FichaOnda &o = fichas[i];
     for (size_t k = porOrden - 1; k-- > 0 && fichas[orden[k]].pos == o.pos;) if (cortas[orden[k]]) { cortas[i] = cortas[orden[k]]; lista[i].store(1, std::memory_order_release); return true; }  // la misma onda dos veces
-    uint8_t *p = (uint8_t *)malloc(o.n);
-    if (p && leeTrozo(archivo, base + o.pos, p, o.n)) { cortas[i] = p; octetos += (int)o.n; lista[i].store(1, std::memory_order_release); } else { free(p); tarde++; }
+    std::vector<uint8_t> b(o.n); int16_t *p = leeTrozo(archivo, base + o.pos, b.data(), o.n) ? descomprime(b.data(), o) : nullptr;
+    if (p) { cortas[i] = p; octetos += (int)(o.muestras * o.canales * 2); lista[i].store(1, std::memory_order_release); } else tarde++;
     return true;
 }
 
 // ---- mezcla ----
-static inline void grupo(const uint8_t *b, int *h, int16_t *s, int paso) {
-    const int f = std::min(b[0] >> 4, 4), d = 12 - std::min(b[0] & 15, 12), c1 = kFiltro[f][0], c2 = kFiltro[f][1]; int h1 = h[0], h2 = h[1];
-    for (int i = 0; i < (int)kGrupo; i++) {
-        const int q = b[2 + (i >> 1)], v = (int)((uint32_t)(i & 1 ? q >> 4 : q & 15) << 28) >> 28;
-        int y = v * (1 << d) + ((h1 * c1 + h2 * c2 + 32) >> 6); y = y < -32768 ? -32768 : y > 32767 ? 32767 : y;
-        h2 = h1; h1 = y; s[i * paso] = (int16_t)y;
-    }
-    h[0] = h1; h[1] = h2;
-}
-// Deja al menos "pide" muestras en v.s. Falso: la onda se acabo. Si la lectura va tarde, "falta" y silencio.
+// Las que se leen de la tarjeta: deja al menos "pide" muestras en v.s. Falso: la onda se acabo. Si la lectura va tarde, "falta" y silencio.
 static bool llena(Voz &v, int pide, bool &falta) {
-    const FichaOnda &o = fichas[v.onda]; const int c = (int)o.canales; Flujo *f = v.flujo >= 0 ? &flujos[v.flujo] : nullptr;
-    const uint8_t *m = nullptr; if (!f) { if (!lista[v.onda].load(std::memory_order_acquire)) { falta = true; return true; } m = cortas[v.onda]; }
+    const FichaOnda &o = fichas[v.onda]; const int c = (int)o.canales; Flujo *f = &flujos[v.flujo];
     while (v.hay < pide) {
         if (v.dado >= o.muestras) { if (!v.bucle) return v.hay > 0; v.dado = v.grupo = 0; memset(v.h, 0, sizeof v.h); }
-        const uint8_t *b;
-        if (f) { const uint32_t l = f->leido; if (f->escrito.load(std::memory_order_acquire) - l < kOctGrupo * c) { falta = true; return true; } b = f->b + l % kAnillo; }
-        else b = m + v.grupo * kOctGrupo * c;
-        for (int k = 0; k < c; k++) grupo(b + k * kOctGrupo, v.h[k], v.s + v.hay * c + k, c);
-        if (f) f->leido.store(f->leido + kOctGrupo * c, std::memory_order_release);
+        const uint32_t l = f->leido; if (f->escrito.load(std::memory_order_acquire) - l < kOctGrupo * c) { falta = true; return true; }
+        for (int k = 0; k < c; k++) grupo(f->b + l % kAnillo + k * kOctGrupo, v.h[k], v.s + v.hay * c + k, c);
+        f->leido.store(l + kOctGrupo * c, std::memory_order_release);
         const uint32_t u = std::min<uint32_t>(kGrupo, o.muestras - v.dado); v.grupo++; v.dado += u; v.hay += (int)u;
     }
     return true;
 }
-// Eco de la sala del original (una reverberacion larga y tenue): cuatro retardos cruzados.
-static struct { float l[4][2048]; int p = 0; float z[4] = {}; } sala;
+// Eco de la sala del original (una reverberacion larga y tenue): cuatro retardos cruzados. Va sin agudos, asi que se calcula uno de cada dos puntos.
+static struct { float l[1024][4]; int p = 0, fase = 0; float z[4] = {}, ent = 0, ant[2] = {}, act[2] = {}; } sala;
 static void eco(const float *e, float *d, int n) {
-    static const int kL[4] = {1499, 1693, 1867, 1999};
+    static const int kL[4] = {750, 846, 934, 1000};
+#ifdef __ARM_NEON
+    float32x4_t z = vld1q_f32(sala.z); float32x2_t ant = vld1_f32(sala.ant), act = vld1_f32(sala.act);
+#endif
     for (int i = 0; i < n; i++) {
-        float x[4]; for (int k = 0; k < 4; k++) { sala.z[k] += (sala.l[k][(sala.p - kL[k]) & 2047] - sala.z[k]) * .55f; x[k] = sala.z[k]; }
-        const float s = (x[0] + x[1] + x[2] + x[3]) * .5f; for (int k = 0; k < 4; k++) sala.l[k][sala.p] = e[i] + (x[k] - s) * .93f;
-        sala.p = (sala.p + 1) & 2047; d[i * 2] += (x[0] + x[2]) * .09f; d[i * 2 + 1] += (x[1] + x[3]) * .09f;
+        if (!sala.fase) {
+            sala.fase = 1; sala.ent = e[i];
+#ifdef __ARM_NEON
+            vst1_f32(d + i * 2, vmla_n_f32(vld1_f32(d + i * 2), act, .09f));
+#else
+            d[i * 2] += sala.act[0] * .09f; d[i * 2 + 1] += sala.act[1] * .09f;
+#endif
+            continue;
+        }
+        sala.fase = 0; const float x0 = (sala.ent + e[i]) * .5f; const int p = sala.p; sala.p = (p + 1) & 1023;
+#ifdef __ARM_NEON
+        float32x4_t x = vdupq_n_f32(0);
+        x = vld1q_lane_f32(&sala.l[(p - kL[0]) & 1023][0], x, 0); x = vld1q_lane_f32(&sala.l[(p - kL[1]) & 1023][1], x, 1); x = vld1q_lane_f32(&sala.l[(p - kL[2]) & 1023][2], x, 2); x = vld1q_lane_f32(&sala.l[(p - kL[3]) & 1023][3], x, 3);
+        z = vmlaq_n_f32(z, vsubq_f32(x, z), .8f); const float32x2_t par = vadd_f32(vget_low_f32(z), vget_high_f32(z)), s = vmul_n_f32(vpadd_f32(par, par), .5f);  // par: (0+2, 1+3)
+        vst1q_f32(sala.l[p], vmlaq_n_f32(vdupq_n_f32(x0), vsubq_f32(z, vdupq_lane_f32(s, 0)), .93f));
+        ant = act; act = par; vst1_f32(d + i * 2, vmla_n_f32(vld1_f32(d + i * 2), vadd_f32(ant, act), .045f));
+#else
+        float x[4]; for (int k = 0; k < 4; k++) { sala.z[k] += (sala.l[(p - kL[k]) & 1023][k] - sala.z[k]) * .8f; x[k] = sala.z[k]; }
+        const float s = (x[0] + x[1] + x[2] + x[3]) * .5f; for (int k = 0; k < 4; k++) sala.l[p][k] = x0 + (x[k] - s) * .93f;
+        for (int k = 0; k < 2; k++) { sala.ant[k] = sala.act[k]; sala.act[k] = x[k] + x[k + 2]; d[i * 2 + k] += (sala.ant[k] + sala.act[k]) * .045f; }
+#endif
     }
+#ifdef __ARM_NEON
+    vst1q_f32(sala.z, z); vst1_f32(sala.ant, ant); vst1_f32(sala.act, act);
+#endif
+}
+
+// Suma a la entrada del eco (en mono y con decimales) lo que va acumulado de las voces con eco.
+static void entradaEco(const int32_t *acc, float *e, int n) {
+    int i = 0; constexpr float k = 1.f / (512.f * 32768.f);
+#ifdef __ARM_NEON
+    for (; i + 4 <= n; i += 4) { const int32x4x2_t a = vld2q_s32(acc + 2 * i); vst1q_f32(e + i, vmlaq_n_f32(vld1q_f32(e + i), vcvtq_f32_s32(vaddq_s32(a.val[0], a.val[1])), k)); }
+#endif
+    for (; i < n; i++) e[i] += (float)(acc[2 * i] + acc[2 * i + 1]) * k;
+}
+
+// ---- el grueso de la mezcla, con enteros de 16 bits: la Vita hace ocho a la vez ----
+// Estira una onda (c canales) a paso pf. Las versiones sencillas (PC y los picos) dan exactamente lo mismo que las rapidas.
+static void estira1(const int16_t *o, int c, uint32_t p, uint32_t pf, int i, int n, int16_t *s) {
+    for (p += (uint32_t)i * pf; i < n; i++, p += pf) {
+        const int16_t *q = o + (p >> 16) * c; const int f = (p & 65535) >> 1;
+        for (int k = 0; k < c; k++) s[i * c + k] = (int16_t)(q[k] + 2 * ((((q[k + c] - q[k]) >> 1) * f) >> 15));
+    }
+}
+static void estira(const int16_t *o, int c, uint32_t p, uint32_t pf, int n, int16_t *s) {
+    int i = 0;
+#ifdef __ARM_NEON
+    const uint32_t p4[4] = {p, p + pf, p + 2 * pf, p + 3 * pf}; uint32x4_t vp = vld1q_u32(p4); const uint32x4_t salto = vdupq_n_u32(4 * pf); uint32_t q = p;
+    for (; i + 4 <= n; i += 4) {
+        const int16x4_t f = vreinterpret_s16_u16(vshr_n_u16(vmovn_u32(vp), 1)); vp = vaddq_u32(vp, salto);
+        const uint32_t i0 = q >> 16, i1 = (q + pf) >> 16, i2 = (q + 2 * pf) >> 16, i3 = (q + 3 * pf) >> 16; q += 4 * pf;
+        if (c == 2) {
+            const int32x2x2_t a = vtrn_s32(vreinterpret_s32_s16(vld1_s16(o + 2 * i0)), vreinterpret_s32_s16(vld1_s16(o + 2 * i1))), b = vtrn_s32(vreinterpret_s32_s16(vld1_s16(o + 2 * i2)), vreinterpret_s32_s16(vld1_s16(o + 2 * i3)));
+            const int16x8_t x = vreinterpretq_s16_s32(vcombine_s32(a.val[0], b.val[0])), y = vreinterpretq_s16_s32(vcombine_s32(a.val[1], b.val[1])); const int16x4x2_t ff = vzip_s16(f, f);
+            const int16x8_t m = vqdmulhq_s16(vhsubq_s16(y, x), vcombine_s16(ff.val[0], ff.val[1])); vst1q_s16(s + 2 * i, vaddq_s16(x, vaddq_s16(m, m)));
+        } else {
+            int16x4x2_t g = {{vdup_n_s16(0), vdup_n_s16(0)}}; g = vld2_lane_s16(o + i0, g, 0); g = vld2_lane_s16(o + i1, g, 1); g = vld2_lane_s16(o + i2, g, 2); g = vld2_lane_s16(o + i3, g, 3);
+            const int16x4_t m = vqdmulh_s16(vhsub_s16(g.val[1], g.val[0]), f); vst1_s16(s + i, vadd_s16(g.val[0], vadd_s16(m, m)));
+        }
+    }
+#endif
+    estira1(o, c, p, pf, i, n, s);
+}
+// Suma n cuadros al acumulador. g: volumen (izq->izq, izq->der, der->izq, der->der) en 1/2^28, que cambia dg cada cuatro cuadros. acc va en 1/512 de la salida.
+static void acumula1(const int16_t *s, int c, int i, int n, const int32_t *g, const int32_t *dg, int32_t *acc) {
+    for (; i < n; i++) {
+        int v[4]; for (int k = 0; k < 4; k++) v[k] = (g[k] + (i >> 2) * dg[k]) >> 16;
+        if (c == 2) { const int x = s[2 * i], y = s[2 * i + 1]; acc[2 * i] += ((x * v[0]) >> 3) + ((y * v[2]) >> 3); acc[2 * i + 1] += ((y * v[3]) >> 3) + ((x * v[1]) >> 3); }
+        else { acc[2 * i] += (s[i] * v[0]) >> 3; acc[2 * i + 1] += (s[i] * v[1]) >> 3; }
+    }
+}
+static void acumula(const int16_t *s, int c, int n, const int32_t *g, const int32_t *dg, int32_t *acc) {
+    int i = 0;
+#ifdef __ARM_NEON
+    const int uno = c == 2 ? 3 : 1;  // que volumen lleva el segundo de cada pareja
+    const int32_t a4[4] = {g[0], g[uno], g[0], g[uno]}, da4[4] = {dg[0], dg[uno], dg[0], dg[uno]}, b4[4] = {g[2], g[1], g[2], g[1]}, db4[4] = {dg[2], dg[1], dg[2], dg[1]};
+    int32x4_t a = vld1q_s32(a4), b = vld1q_s32(b4); const int32x4_t da = vld1q_s32(da4), db = vld1q_s32(db4); const bool cruzado = c == 2 && (g[1] || g[2] || dg[1] || dg[2]);
+    for (; i + 4 <= n; i += 4) {
+        const int16x4_t va = vshrn_n_s32(a, 16); a = vaddq_s32(a, da); int16x4_t x0, x1;
+        if (c == 2) { const int16x8_t x = vld1q_s16(s + 2 * i); x0 = vget_low_s16(x); x1 = vget_high_s16(x); }
+        else { const int16x4_t m = vld1_s16(s + i); const int16x4x2_t z = vzip_s16(m, m); x0 = z.val[0]; x1 = z.val[1]; }
+        int32x4_t l = vsraq_n_s32(vld1q_s32(acc + 2 * i), vmull_s16(x0, va), 3), h = vsraq_n_s32(vld1q_s32(acc + 2 * i + 4), vmull_s16(x1, va), 3);
+        if (cruzado) { const int16x4_t vb = vshrn_n_s32(b, 16); b = vaddq_s32(b, db); l = vsraq_n_s32(l, vmull_s16(vrev32_s16(x0), vb), 3); h = vsraq_n_s32(h, vmull_s16(vrev32_s16(x1), vb), 3); }
+        vst1q_s32(acc + 2 * i, l); vst1q_s32(acc + 2 * i + 4, h);
+    }
+#endif
+    acumula1(s, c, i, n, g, dg, acc);
+}
+float sonidoPrueba() {  // pruebas: la version rapida contra la sencilla; devuelve la mayor diferencia (0: identicas)
+    static int16_t o[8200], s[2][1606]; static int32_t acc[2][1606]; float peor = 0; uint32_t z = 1; for (auto &x : o) x = (int16_t)((z = z * 1664525 + 1013904223) >> 16);
+    for (int c = 1; c <= 2; c++) for (uint32_t pf : {30000u, 60211u, 65536u, 200000u}) for (int n : {803, 6, 1}) {
+        memset(s, 0, sizeof s); memset(acc, 0, sizeof acc); estira1(o, c, 12345, pf, 0, n, s[0]); estira(o, c, 12345, pf, n, s[1]);
+        const int32_t g[4] = {4000 << 16, 1100 << 16, 900 << 16, 6000 << 16}, dg[4] = {-7 << 12, 5 << 12, 3 << 12, -9 << 12};
+        acumula1(s[0], c, 0, n, g, dg, acc[0]); acumula(s[0], c, n, g, dg, acc[1]);
+        for (int i = 0; i < n * c; i++) peor = std::max(peor, (float)std::abs(s[0][i] - s[1][i]));
+        for (int i = 0; i < n * 2; i++) peor = std::max(peor, (float)std::abs(acc[0][i] - acc[1][i]));
+    }
+    return peor;
+}
+// Una onda ya en memoria: deja en s los n cuadros estirados (o apunta "de" a la propia onda si no hay que estirar) y avanza v.dado y frac. Devuelve cuantos salieron.
+static int saca(Voz &v, const FichaOnda &o, const int16_t *pcm, uint32_t &frac, uint32_t pf, int n, int16_t *s, const int16_t *&de) {
+    const int c = (int)o.canales; const uint32_t fin = v.bucle ? o.muestras : o.muestras - 1; de = s;
+    if (pf == 65536 && !frac && v.dado + n <= fin) { de = pcm + (size_t)v.dado * c; v.dado += n; return n; }
+    int i = 0;
+    while (i < n) {
+        if (v.dado >= fin) { if (!v.bucle) break; v.dado %= o.muestras; }
+        const int k = (int)std::min<uint64_t>(n - i, (((uint64_t)(fin - v.dado) << 16) - frac + pf - 1) / pf);
+        estira(pcm + (size_t)v.dado * c, c, frac, pf, k, s + i * c);
+        const uint32_t p = frac + (uint32_t)k * pf; v.dado += p >> 16; frac = p & 65535; i += k;
+    }
+    if (v.bucle) v.dado %= o.muestras;
+    return i;
 }
 static inline float mayor(const float *g) { return std::max(std::max(g[0], g[1]), std::max(g[2], g[3])); }
 static inline uint32_t sitioDe(const Voz &v) { return v.dado >= (uint32_t)v.hay ? v.dado - v.hay : v.dado + fichas[v.onda].muestras - v.hay; }
 static void acabada(Voz &v) { v.est.store(3, std::memory_order_release); }
 constexpr float kInaudible = .002f;  // -54 dB: no merece la pena descodificarla, solo llevar la cuenta de por donde va
+// Dos filtros seguidos que quitan los agudos, para los dos canales a la vez. z: [canal][paso]
+static void filtra(float *x, int n, float alfa, float z[2][2]) {
+#ifdef __ARM_NEON
+    float32x2_t a = {z[0][0], z[1][0]}, b = {z[0][1], z[1][1]};
+    for (int i = 0; i < n; i++, x += 2) { a = vmla_n_f32(a, vsub_f32(vld1_f32(x), a), alfa); b = vmla_n_f32(b, vsub_f32(a, b), alfa); vst1_f32(x, b); }
+    z[0][0] = vget_lane_f32(a, 0); z[1][0] = vget_lane_f32(a, 1); z[0][1] = vget_lane_f32(b, 0); z[1][1] = vget_lane_f32(b, 1);
+#else
+    for (int i = 0; i < n; i++) for (int c = 0; c < 2; c++) { float *q = z[c]; q[0] += (x[i * 2 + c] - q[0]) * alfa; q[1] += (q[0] - q[1]) * alfa; x[i * 2 + c] = q[1]; }
+#endif
+}
+static void aplica(const float *x, int n, const float *a, const float *da, float *d, float *ec) {
+    float a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3]; int i = 0;
+#ifdef __ARM_NEON
+    static const float k0123[4] = {0, 1, 2, 3}; const float32x4_t k = vld1q_f32(k0123); float32x4_t v[4], dv[4]; for (int j = 0; j < 4; j++) { v[j] = vmlaq_n_f32(vdupq_n_f32(a[j]), k, da[j]); dv[j] = vdupq_n_f32(4 * da[j]); }
+    for (; i + 4 <= n; i += 4) {
+        const float32x4x2_t e = vld2q_f32(x + i * 2); float32x4x2_t m = vld2q_f32(d + i * 2);
+        const float32x4_t l = vmlaq_f32(vmulq_f32(e.val[0], v[0]), e.val[1], v[2]), r = vmlaq_f32(vmulq_f32(e.val[0], v[1]), e.val[1], v[3]);
+        m.val[0] = vaddq_f32(m.val[0], l); m.val[1] = vaddq_f32(m.val[1], r); vst2q_f32(d + i * 2, m); if (ec) vst1q_f32(ec + i, vaddq_f32(vld1q_f32(ec + i), vaddq_f32(l, r)));
+        for (int j = 0; j < 4; j++) v[j] = vaddq_f32(v[j], dv[j]);
+    }
+    a0 = vgetq_lane_f32(v[0], 0); a1 = vgetq_lane_f32(v[1], 0); a2 = vgetq_lane_f32(v[2], 0); a3 = vgetq_lane_f32(v[3], 0);
+#endif
+    for (; i < n; i++) { const float p = x[i * 2], q = x[i * 2 + 1], l = p * a0 + q * a2, r = p * a1 + q * a3; d[i * 2] += l; d[i * 2 + 1] += r; if (ec) ec[i] += l + r; a0 += da[0]; a1 += da[1]; a2 += da[2]; a3 += da[3]; }
+}
+uint32_t sonidoPartes[8];  // pruebas: microsegundos en preparar, descomprimir, filtrar, sumar mono, sumar estereo, sala y salida; y cuantas voces filtradas
+static int32_t relojP; static inline void parte(int k) { const int32_t h = plataformaMicros(); if (k >= 0) sonidoPartes[k] += (uint32_t)(h - relojP); relojP = h; }
 void mezcla(int16_t *sale, int n) {
-    static float d[2048 + 8], e[1024]; static int colaEco = 0; memset(d, 0, sizeof(float) * 2 * n); bool hayEco = false; memset(e, 0, sizeof(float) * n);
+    parte(-1);
+    static float d[2048 + 8], e[1024]; static int32_t acc[2][2048 + 8]; static int16_t estirada[2048 + 16]; static int colaEco = 0; memset(acc[0], 0, sizeof(int32_t) * 2 * n); memset(acc[1], 0, sizeof(int32_t) * 2 * n); memset(d, 0, sizeof(float) * 2 * n); bool hayEco = false; memset(e, 0, sizeof(float) * n);
     struct Turno { Voz *v; float g[4], a[4]; uint32_t pf, pos; bool jefe; int lider; }; static Turno t[kVoces]; const int hasta = publicado.load(std::memory_order_acquire); int m = 0, hechas = 0, cuantas = 0;
     for (auto &v : voces) {
         if (v.est.load(std::memory_order_acquire) != 1 || v.turno > hasta) continue;
@@ -127,7 +275,7 @@ void mezcla(int16_t *sale, int n) {
         if (v.flujo < 0 && !corta && !pausa && mayor(g) < kInaudible && mayor(v.a) < kInaudible) {
             const uint32_t p = (uint32_t)(v.fr * 65536.f) + n * pf; uint32_t x = sitioDe(v) + (p >> 16);
             if (x >= o.muestras) { if (!v.bucle) { acabada(v); continue; } x %= o.muestras; }
-            v.grupo = x / kGrupo; v.dado = v.grupo * kGrupo; v.hay = 0; v.fr = (float)(x - v.dado) + (p & 65535) / 65536.f; memset(v.h, 0, sizeof v.h); memcpy(v.a, g, sizeof g); continue;
+            v.dado = x; v.hay = 0; v.fr = (p & 65535) / 65536.f; memcpy(v.a, g, sizeof g); continue;
         }
         Turno &q = t[m]; q.v = &v; q.pf = pf; q.pos = sitioDe(v) + (uint32_t)v.fr; q.jefe = true; q.lider = m; memcpy(q.g, g, sizeof g); memcpy(q.a, v.a, sizeof g);
         // La misma onda en el mismo punto (muchas lamparas iguales zumbando): se descodifica una vez y se suman los volumenes.
@@ -137,6 +285,7 @@ void mezcla(int16_t *sale, int n) {
         }
         m++;
     }
+    parte(0);
     for (int w = 0; w < m; w++) {
         Voz &v = *t[w].v;
         if (!t[w].jefe) {  // va con otra: queda en el mismo punto que ella
@@ -146,42 +295,45 @@ void mezcla(int16_t *sale, int n) {
         }
         hechas++;
         const FichaOnda &o = fichas[v.onda]; const int c = (int)o.canales; const float *g = t[w].g, *a = t[w].a; const uint32_t pf = t[w].pf; uint32_t p = (uint32_t)(v.fr * 65536.f);
-        bool falta = false; const int pide = (int)((p + (uint64_t)n * pf) >> 16) + 2; const bool sigue = llena(v, pide, falta);
         float propio[4] = {v.gi, v.gd, v.ci, v.cd}; if (v.corta || v.pausa) memset(propio, 0, sizeof propio);
-        if (falta) { if (v.dado || v.grupo) tarde++; if (v.hay < 2) { if (v.corta) acabada(v); continue; } }
-        const int x1 = v.hay >= pide ? n : (int)std::min<int64_t>(n, std::max<int64_t>(0, (((int64_t)(v.hay - 1) << 16) - p + pf - 1) / pf));
-        float da[4]; const float kn = 1.f / (32768.f * n); for (int k = 0; k < 4; k++) da[k] = (g[k] - a[k]) * kn;
-        float a0 = a[0] / 32768.f, a1 = a[1] / 32768.f, a2 = a[2] / 32768.f, a3 = a[3] / 32768.f; const float kf = 1.f / 65536.f;
-        float *const ec = v.eco ? e : nullptr; hayEco |= v.eco;
-        if (v.bajo) {
-            const float alfa = 1.f - std::exp(-6.2831853f * v.corte / kSalida);
-            for (int i = 0; i < x1; i++, p += pf) {
-                const int16_t *s = v.s + (p >> 16) * c; const float q = (p & 65535) * kf; float x = s[0] + (s[c] - s[0]) * q, y = c == 2 ? s[1] + (s[3] - s[1]) * q : 0;
-                v.z[0][0] += (x - v.z[0][0]) * alfa; v.z[0][1] += (v.z[0][0] - v.z[0][1]) * alfa; x = v.z[0][1]; v.z[1][0] += (y - v.z[1][0]) * alfa; v.z[1][1] += (v.z[1][0] - v.z[1][1]) * alfa; y = v.z[1][1];
-                const float l = x * a0 + y * a2, r = x * a1 + y * a3; d[i * 2] += l; d[i * 2 + 1] += r; if (ec) ec[i] += l + r;
-                a0 += da[0]; a1 += da[1]; a2 += da[2]; a3 += da[3];
-            }
-        } else if (c == 2) {
-            for (int i = 0; i < x1; i++, p += pf) {
-                const int16_t *s = v.s + (p >> 16) * 2; const float q = (p & 65535) * kf, x = s[0] + (s[2] - s[0]) * q, y = s[1] + (s[3] - s[1]) * q, l = x * a0 + y * a2, r = x * a1 + y * a3;
-                d[i * 2] += l; d[i * 2 + 1] += r; if (ec) ec[i] += l + r;
-                a0 += da[0]; a1 += da[1]; a2 += da[2]; a3 += da[3];
-            }
+        const int16_t *de = estirada; int x1; bool sigue;
+        if (v.flujo < 0) {
+            if (!lista[v.onda].load(std::memory_order_acquire)) { if (v.dado) tarde++; if (v.corta) acabada(v); continue; }
+            x1 = saca(v, o, cortas[v.onda], p, pf, n, estirada, de); v.fr = p * (1.f / 65536.f); sigue = v.bucle || v.dado < o.muestras - 1;
         } else {
-            for (int i = 0; i < x1; i++, p += pf) {
-                const int16_t *s = v.s + (p >> 16); const float q = (p & 65535) * kf, x = s[0] + (s[1] - s[0]) * q, l = x * a0, r = x * a1;
-                d[i * 2] += l; d[i * 2 + 1] += r; if (ec) ec[i] += l + r;
-                a0 += da[0]; a1 += da[1];
-            }
+            bool falta = false; const int pide = (int)((p + (uint64_t)n * pf) >> 16) + 2; sigue = llena(v, pide, falta); parte(1);
+            if (falta) { if (v.dado || v.grupo) tarde++; if (v.hay < 2) { if (v.corta) acabada(v); continue; } }
+            x1 = v.hay >= pide ? n : (int)std::min<int64_t>(n, std::max<int64_t>(0, (((int64_t)(v.hay - 1) << 16) - p + pf - 1) / pf));
+            estira(v.s, c, p, pf, x1, estirada); p += (uint32_t)x1 * pf;
+            const int quita = std::min<int>(p >> 16, v.hay); v.fr = (float)((p >> 16) - quita) + (p & 65535) * (1.f / 65536.f); v.hay -= quita; memmove(v.s, v.s + quita * c, sizeof(int16_t) * v.hay * c);
+            sigue = sigue && (falta || v.bucle || v.dado < o.muestras || v.hay >= 2);
         }
+        hayEco |= v.eco;
+        if (v.bajo) {
+            // Los filtrados (pocos) van aparte, con decimales y por pasos.
+            static float x[2048 + 8]; if (c == 2) for (int i = 0; i < x1 * 2; i++) x[i] = de[i]; else for (int i = 0; i < x1; i++) { x[2 * i] = de[i]; x[2 * i + 1] = 0; }
+            float da[4], vol[4]; const float kn = 1.f / (32768.f * n); for (int k = 0; k < 4; k++) { vol[k] = a[k] / 32768.f; da[k] = (g[k] - a[k]) * kn; }
+            filtra(x, x1, 1.f - std::exp(-6.2831853f * v.corte / kSalida), v.z); aplica(x, x1, vol, da, d, v.eco ? e : nullptr);
+        } else {
+            int32_t vol[4], paso[4]; for (int k = 0; k < 4; k++) { const float de0 = std::min(std::max(a[k] * 4096.f, -32767.f), 32767.f), a1 = std::min(std::max(g[k] * 4096.f, -32767.f), 32767.f); vol[k] = (int32_t)(de0 * 65536.f); paso[k] = (int32_t)((a1 - de0) * (65536.f * 4) / n); }
+            acumula(de, c, x1, vol, paso, acc[v.eco]);
+        }
+        parte(v.bajo ? 2 : c == 1 ? 3 : 4); sonidoPartes[7] += v.bajo;
         const bool corta = v.corta && mayor(propio) == 0; memcpy(v.a, propio, sizeof propio);
-        const int quita = std::min<int>(p >> 16, v.hay); v.fr = (float)((p >> 16) - quita) + (p & 65535) * kf; v.hay -= quita; memmove(v.s, v.s + quita * c, sizeof(int16_t) * v.hay * c);
-        if (corta || !sigue || (!falta && !v.bucle && v.dado >= o.muestras && v.hay < 2)) acabada(v);
+        if (corta || !sigue) acabada(v);
     }
-    if (hayEco) colaEco = 5 * kSalida;
-    if (colaEco > 0) { eco(e, d, n); colaEco -= n; }
-    for (int i = 0; i < n * 2; i++) { const float x = d[i] * 32767.f; sale[i] = (int16_t)(x < -32768.f ? -32768.f : x > 32767.f ? 32767.f : x); }
-    sonando = cuantas; mezcladas = hechas;
+    parte(0); if (hayEco) colaEco = 5 * kSalida;
+    if (colaEco > 0) { entradaEco(acc[1], e, n); eco(e, d, n); colaEco -= n; }
+    parte(5);
+    int i = 0;
+#ifdef __ARM_NEON
+    for (; i + 8 <= n * 2; i += 8) {
+        const int32x4_t l = vaddq_s32(vshrq_n_s32(vaddq_s32(vld1q_s32(acc[0] + i), vld1q_s32(acc[1] + i)), 9), vcvtq_s32_f32(vmulq_n_f32(vld1q_f32(d + i), 32767.f))), h = vaddq_s32(vshrq_n_s32(vaddq_s32(vld1q_s32(acc[0] + i + 4), vld1q_s32(acc[1] + i + 4)), 9), vcvtq_s32_f32(vmulq_n_f32(vld1q_f32(d + i + 4), 32767.f)));
+        vst1q_s16(sale + i, vcombine_s16(vqmovn_s32(l), vqmovn_s32(h)));
+    }
+#endif
+    for (; i < n * 2; i++) sale[i] = (int16_t)std::min(std::max(((acc[0][i] + acc[1][i]) >> 9) + (int)(d[i] * 32767.f), -32768), 32767);
+    parte(6); sonando = cuantas; mezcladas = hechas;
 }
 EstadoSonido sonidoEstado() { int f = 0; for (auto &x : flujos) f += x.uso == 1; return {sonando, mezcladas, f, tarde.exchange(0), octetos, abierto && porOrden >= orden.size()}; }
 

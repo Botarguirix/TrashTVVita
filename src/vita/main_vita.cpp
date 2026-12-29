@@ -20,6 +20,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <string>
+#include <vector>
 
 #include "audio/sonido.h"
 #include "datos/paquete.h"
@@ -36,13 +39,21 @@ extern void (*alLanzar)(Obj *);
 #define TXT_(x) #x
 #define TXT(x) TXT_(x)
 
+static std::mutex cierraDiario, cierraArchivo; static std::string diario; static bool hiloDiario;
+static void alArchivo(const std::string &s) {
+    static bool primera = true; if (s.empty()) return;
+    const SceUID d = sceIoOpen(BASE "/registro.txt", SCE_O_WRONLY | SCE_O_CREAT | (primera ? SCE_O_TRUNC : SCE_O_APPEND), 0666); primera = false;
+    if (d >= 0) { sceIoWrite(d, s.data(), s.size()); sceIoClose(d); }
+}
+static void escribeDiario() { std::lock_guard<std::mutex> c(cierraArchivo); alArchivo(diario); diario.clear(); }
 void anota(const char *f, ...) {
     char b[1024]; va_list v; va_start(v, f); int n = vsnprintf(b, sizeof b - 1, f, v); va_end(v);
     n = std::min(std::max(n, 0), (int)sizeof b - 2); b[n++] = '\n';
-    static bool primera = true;
-    SceUID d = sceIoOpen(BASE "/registro.txt", SCE_O_WRONLY | SCE_O_CREAT | (primera ? SCE_O_TRUNC : SCE_O_APPEND), 0666); primera = false;
-    if (d >= 0) { sceIoWrite(d, b, n); sceIoClose(d); }
+    std::lock_guard<std::mutex> c(cierraDiario); diario.append(b, n); if (!hiloDiario || !strncmp(b, "ERROR", 5) || !strncmp(b, "excepcion", 9)) escribeDiario();
 }
+// Escribir en la tarjeta puede parar 0,1 s: durante el juego lo hace un hilo sin prisa.
+static int hiloEscribe(SceSize, void *) { for (;;) { sceKernelDelayThread(400000); std::string s; { std::lock_guard<std::mutex> c(cierraDiario); s.swap(diario); } std::lock_guard<std::mutex> c(cierraArchivo); alArchivo(s); } }
+static void diarioAparte() { const SceUID h = sceKernelCreateThread("diario", hiloEscribe, 0xb0, 32 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr); if (h >= 0 && sceKernelStartThread(h, 0, nullptr) >= 0) hiloDiario = true; }
 bool leeArchivo(const std::string &r, std::vector<uint8_t> &b) {
     SceUID d = sceIoOpen(r.c_str(), SCE_O_RDONLY, 0); if (d < 0) return false;
     SceOff n = sceIoLseek(d, 0, SCE_SEEK_END); sceIoLseek(d, 0, SCE_SEEK_SET); b.resize(n > 0 ? (size_t)n : 0);
@@ -62,7 +73,7 @@ static std::string prueba(const char *n) { std::vector<uint8_t> b; if (!pruebas 
 
 // ---- mandos ----
 struct Pulsa { int de, a, b; }; static std::vector<Pulsa> guion; static std::vector<Pulsa> toques; static std::vector<int> fotos;  // archivo prueba.txt
-static int cuadro, volcar = -1;
+static int cuadro, volcar = -1; static std::vector<int> medir;
 static void leeMando() {
     static const unsigned bot[][2] = {{SCE_CTRL_UP, 1}, {SCE_CTRL_DOWN, 2}, {SCE_CTRL_LEFT, 4}, {SCE_CTRL_RIGHT, 8}, {SCE_CTRL_START, 0x10}, {SCE_CTRL_SELECT, 0x20},
         {SCE_CTRL_CROSS, 0x1000}, {SCE_CTRL_CIRCLE, 0x2000}, {SCE_CTRL_SQUARE, 0x4000}, {SCE_CTRL_TRIANGLE, 0x8000}};
@@ -109,7 +120,7 @@ static SceUInt64 ini, t0, t1, sLog, sPin, sEnt, mLog, mPin; static int n, perdid
 static SceUInt64 ya() { return sceKernelGetProcessTimeWide(); }
 static int azarFijo = -1;  // "azar N" en prueba.txt: partida repetible, como --azar en PC
 int32_t plataformaMilis() { return azarFijo >= 0 ? azarFijo + cuadro * 16 : (int32_t)(ya() / 1000); }
-static void anotaRecursos() {
+static float anotaRecursos() {  // devuelve la carga del nucleo del juego
     static SceUInt64 antes[4], t; SceKernelSystemInfo s; memset(&s, 0, sizeof s); s.size = sizeof s; const SceUInt64 h = ya(); float c[4] = {-1, -1, -1, -1};
     if (sceKernelGetSystemInfo(&s) >= 0) for (int i = 0; i < 4; i++) { SceUInt64 q = *(SceUInt64 *)&s.cpuInfo[i].idleClock; if (t) c[i] = 100.f - 100.f * (q - antes[i]) / (h - t); antes[i] = q; }
     t = h; SceKernelFreeMemorySizeInfo m; memset(&m, 0, sizeof m); m.size = sizeof m; sceKernelGetFreeMemorySize(&m); struct mallinfo a = mallinfo();
@@ -117,20 +128,30 @@ static void anotaRecursos() {
           c[0], c[1], c[2], c[3], mib(a.uordblks), mib(m.size_user), mib(m.size_cdram), mib(vglMemFree(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_RAM)), pintaBytes(), mib(memoria.bytes), (unsigned)memoria.objetos, memoria.limpiezas, scePowerGetArmClockFrequency(), scePowerGetGpuClockFrequency());
     const EstadoSonido e = sonidoEstado(); const uint32_t k = tandas.exchange(0), us = usMezcla.exchange(0), peor = usPeor.exchange(0);
     anota("sonido: %.3f ms por cuadro (peor tanda %.2f), %d voces, %d mezcladas, %d musicas, %d tarde, nivel %d, efectos %.1f MiB%s", k ? us / 1000.0 / k * (kSalida / 60.0) / kTanda : 0.0, peor / 1000.0, e.voces, e.mezcladas, e.flujos, e.tarde, pico.exchange(0), mib(e.octetos), e.listo ? "" : " (cargando)");
+    if (k) { const double f = kSalida / 60.0 / kTanda / 1000.0 / k; const uint32_t *q = sonidoPartes; anota("partes: preparar %.3f, descomprimir %.3f, filtrar %.3f (%.1f voces), mono %.3f, estereo %.3f, sala %.3f, salida %.3f ms", q[0] * f, q[1] * f, q[2] * f, (double)q[7] / k, q[3] * f, q[4] * f, q[5] * f, q[6] * f); memset(sonidoPartes, 0, sizeof sonidoPartes); }
+    if (cargaImagenes.n) anota("imagenes cargadas: %d, leer %.2f ms y preparar %.2f ms cada una", cargaImagenes.n, cargaImagenes.lee / 1000.0 / cargaImagenes.n, cargaImagenes.crea / 1000.0 / cargaImagenes.n);
+    cargaImagenes = {}; return c[0];
 }
+void plataformaDuerme(int us) { sceKernelDelayThread(us); }
+static int deFondo(SceSize, void *a) { (*(void (**)())a)(); return 0; }
+bool plataformaHilo(void (*f)()) { const SceUID h = sceKernelCreateThread("fondo", deFondo, 0xa8, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr); return h >= 0 && sceKernelStartThread(h, sizeof f, &f) >= 0; }
+int32_t plataformaMicros() { return (int32_t)sceKernelGetProcessTimeWide(); }
 int plataformaEmpieza() { cuadro++; leeMando(); t0 = ya(); if (!ini) { ini = t0; ultimo = sceDisplayGetVcount(); } return 1; }  // un paso por cuadro: 60 exactos
-void plataformaMitad() { t1 = ya(); pintaVuelca(cuadro == volcar ? BASE "/fotos" : ""); }
+static double enMs() { return ya() / 1000.0; }
+void plataformaMitad() { if (std::find(medir.begin(), medir.end(), cuadro) != medir.end()) pintaMide(20, enMs); t1 = ya(); pintaVuelca(cuadro == volcar ? BASE "/fotos" : ""); }
 void plataformaAcaba() {
     const SceUInt64 t2 = ya(), l = t1 - t0, p = t2 - t1; sLog += l; sPin += p; mLog = std::max(mLog, l); mPin = std::max(mPin, p);
     if (std::find(fotos.begin(), fotos.end(), cuadro) != fotos.end()) { anota("donde %d: %s", cuadro, donde_juego().c_str()); std::vector<uint8_t> f; pintaFoto(f); char r[80]; snprintf(r, sizeof r, BASE "/fotos/f%05d.png", cuadro); if (!guardaPng(r, f.data(), 960, 544)) anota("no se pudo guardar %s", r); }
     const SceUInt64 e = ya(); vglSwapBuffers(GL_FALSE); if (sceDisplayGetVcount() == ultimo) sceDisplayWaitVblankStart(); sEnt += ya() - e;
+    static int dichos; if (l + p > 25000 && dichos < 60) { dichos++; anota("tiron en %d: logica %.1f, dibujo %.1f, entrega %.1f ms, %d imagenes subidas", cuadro, l / 1000.0, p / 1000.0, (ya() - e) / 1000.0, pintaCuenta.subidas); }
     const int v = sceDisplayGetVcount(); if (v - ultimo > 1) perdidos += v - ultimo - 1;
     ultimo = v; n++;
     if (const SceUInt64 h = ya(); h - ini > 5000000) {
         const double lo = sLog / 1000.0 / n, pi = sPin / 1000.0 / n, en = sEnt / 1000.0 / n;
         anota("cuadro %d: fps %.2f, logica %.2f ms (max %.1f), dibujo %.2f ms (max %.1f), entrega %.2f ms, refrescos perdidos %d | %d tandas, %d cuadros, %d lienzos, %d efectos", cuadro, n * 1e6 / (h - ini), lo, mLog / 1000.0, pi, mPin / 1000.0, en, perdidos, pintaCuenta.tandas, pintaCuenta.cuadros, pintaCuenta.lienzos, pintaCuenta.efectos);
-        if (perdidos > n / 50) anota("limite: %s", lo + pi > 16.6 ? "[CPU-bound] hilo principal" : en > 5 ? "[GPU-bound] se espera a la grafica" : "tirones sueltos (cargas)");
-        anotaRecursos(); sLog = sPin = sEnt = mLog = mPin = 0; n = perdidos = 0; ini = ya();
+        const float carga = anotaRecursos();  // el dibujo tambien cuenta lo que se espera a la grafica: decide la carga real del nucleo
+        if (perdidos > n / 50) anota("limite: %s", lo + pi + en < 17.5 ? "tirones sueltos (cargas)" : carga > 85 ? "[CPU-bound] hilo principal" : "[GPU-bound] el juego espera a la grafica");
+        sLog = sPin = sEnt = mLog = mPin = 0; n = perdidos = 0; ini = ya();
     }
 }
 static void excepcion(Obj *o) {
@@ -145,23 +166,46 @@ static void leePrueba() {  // prueba.txt: "nivel N", "azar N", "fotos a b c", o 
         std::string l = s.substr(p, q - p); p = q + 1; int a, d, e; unsigned b;
         if (sscanf(l.c_str(), "nivel %d", &a) == 1) nivel_prueba = a;
         else if (sscanf(l.c_str(), "toque %d %d %d", &a, &d, &e) == 3) toques.push_back({a, d, e});  // cuadro, x, y (de la pantalla)
+        else if (l.rfind("variantes", 0) == 0) pruebaVariantes = 1;
         else if (sscanf(l.c_str(), "volcar %d", &a) == 1) volcar = a;
         else if (sscanf(l.c_str(), "azar %d", &a) == 1) azarFijo = a;
+        else if (sscanf(l.c_str(), "medir %d", &a) == 1) medir.push_back(a);  // 20 cuadros desde ahi: tiempo de la grafica por lienzo
         else if (l.rfind("fotos ", 0) == 0) { const char *c = l.c_str() + 6; char *f; for (;;) { long x = strtol(c, &f, 10); if (f == c) break; fotos.push_back((int)x); c = f; } }
         else if (sscanf(l.c_str(), "%d %x %d", &a, &b, &d) == 3) guion.push_back({a, a + d, (int)b});
     }
     if (!s.empty()) { sceIoMkdir(BASE "/fotos", 0777); anota("AVISO: hay ordenes de prueba (%d pulsaciones, %d fotos, nivel %d)", (int)guion.size(), (int)fotos.size(), nivel_prueba); }
 }
-static void banco() {  // pruebas: que formas de lienzo funcionan
-    auto lee = [](GLuint f, const char *que, int i) { uint8_t p[4] = {1, 2, 3, 4}; glFinish(); glBindFramebuffer(GL_FRAMEBUFFER, f); glReadPixels(100, 100, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p); anota("banco cuadro %d, %s: %d %d %d %d (%x)", i, que, p[0], p[1], p[2], p[3], glGetError()); };
-    GLuint t, f; glActiveTexture(GL_TEXTURE0); glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glGenFramebuffers(1, &f); glBindFramebuffer(GL_FRAMEBUFFER, f); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
-    for (int i = 0; i < 8; i++) {
-        if (i >= 4) { glBindFramebuffer(GL_FRAMEBUFFER, f); glViewport(0, 0, 512, 512); glClearColor(1, .5f, 0, 1); glClear(GL_COLOR_BUFFER_BIT); if (i & 1) lee(f, "lienzo", i); }
-        glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, 960, 544); glClearColor(0, 1, i / 10.f, 1); glClear(GL_COLOR_BUFFER_BIT); if (i & 1) lee(0, "pantalla", i);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0); vglSwapBuffers(GL_FALSE); if (i & 1) { lee(f, "lienzo tras entregar", i); lee(0, "pantalla tras entregar", i); }
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+static void banco() {  // pruebas: cuanto cuesta pintar una capa entera segun el programa, la mezcla y la imagen (10 capas por cuadro, 10 cuadros)
+    anota("banco: la mezcla rapida se aparta %g de la sencilla", sonidoPrueba());
+    const int A = 728, B = 544; GLuint t[4], f[2]; glActiveTexture(GL_TEXTURE0); glGenTextures(4, t); glGenFramebuffers(2, f);
+    auto filtro = [] { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); };
+    for (int i = 0; i < 2; i++) { glBindTexture(GL_TEXTURE_2D, t[i]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, A, B, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr); filtro(); glBindFramebuffer(GL_FRAMEBUFFER, f[i]); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t[i], 0); glViewport(0, 0, A, B); glClearColor(.2f, .3f, .4f, .5f); glClear(GL_COLOR_BUFFER_BIT); }
+    { std::vector<uint8_t> d(1024 * 1024, 0x5a); glBindTexture(GL_TEXTURE_2D, t[2]); glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 1024, 1024, 0, (GLsizei)d.size(), d.data()); filtro();
+      d.resize(1024 + 1024 * 1024); glBindTexture(GL_TEXTURE_2D, t[3]); glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_PALETTE8_RGBA8_OES, 1024, 1024, 0, (GLsizei)d.size(), d.data()); filtro(); }
+    static const char *v = "attribute vec2 pos;\nattribute vec2 uv;\nattribute vec4 col;\nvarying vec2 vUv;\nvarying vec4 vCol;\nvoid main() {\ngl_Position = vec4(pos, 0.0, 1.0);\nvUv = uv;\nvCol = col;\n}\n";
+    static const char *const g[][2] = {
+        {"normal", "uniform sampler2D s0;\nvarying vec2 vUv;\nvarying vec4 vCol;\nvoid main() {\ngl_FragColor = texture2D(s0, vUv) * vCol;\n}\n"},
+        {"media", "uniform sampler2D s0;\nvarying vec2 vUv;\nvarying vec4 vCol;\nvoid main() {\nhalf4 a = half4(texture2D(s0, vUv));\nhalf4 b = half4(vCol);\ngl_FragColor = a * b;\n}\n"},
+        {"baja", "uniform sampler2D s0;\nvarying vec2 vUv;\nvarying vec4 vCol;\nvoid main() {\nfixed4 a = fixed4(texture2D(s0, vUv));\nfixed4 b = fixed4(vCol);\ngl_FragColor = a * b;\n}\n"},
+        {"sin color", "uniform sampler2D s0;\nvarying vec2 vUv;\nvarying vec4 vCol;\nvoid main() {\ngl_FragColor = texture2D(s0, vUv);\n}\n"},
+        {"solo color", "uniform sampler2D s0;\nvarying vec2 vUv;\nvarying vec4 vCol;\nvoid main() {\ngl_FragColor = vCol;\n}\n"}};
+    static const float q[] = {-1, -1, 0, 0, 1, -1, 1, 0, 1, 1, 1, 1, -1, 1, 0, 1}; static const uint8_t c[] = {255, 255, 255, 200, 255, 255, 255, 200, 255, 255, 255, 200, 255, 255, 255, 200}; static const uint16_t ix[] = {0, 1, 2, 0, 2, 3};
+    glDisable(GL_DEPTH_TEST); glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glEnableVertexAttribArray(2);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 16, q); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 16, q + 2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 4, c); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    for (auto &x : g) {
+        GLuint h[2] = {glCreateShader(GL_VERTEX_SHADER), glCreateShader(GL_FRAGMENT_SHADER)}, p = glCreateProgram(); const char *o[2] = {v, x[1]}; vglSetSemanticBindingMode(VGL_MODE_SHADER_PAIR);
+        for (int i = 0; i < 2; i++) { glShaderSource(h[i], 1, &o[i], nullptr); glCompileShader(h[i]); GLint k = 0; glGetShaderiv(h[i], GL_COMPILE_STATUS, &k); if (!k) { char m[600] = ""; glGetShaderInfoLog(h[i], sizeof m, nullptr, m); anota("banco: %s no compila: %s", x[0], m); } glAttachShader(p, h[i]); }
+        glBindAttribLocation(p, 0, "pos"); glBindAttribLocation(p, 1, "uv"); glBindAttribLocation(p, 2, "col"); glLinkProgram(p); glUseProgram(p);
+        std::string r; char m[60]; static const char *const im[] = {"lienzo", "dxt5", "paleta"};
+        for (int z = 0; z < 2; z++) for (int k = 0; k < 3; k++) for (int capas : {0, 10}) {
+            if (z) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+            glBindTexture(GL_TEXTURE_2D, t[k + 1]); static double vacio; glFinish(); const SceUInt64 a = sceKernelGetProcessTimeWide();
+            for (int n = 0; n < 10; n++) { glBindFramebuffer(GL_FRAMEBUFFER, f[0]); glViewport(0, 0, A, B); glClear(GL_COLOR_BUFFER_BIT); for (int j = 0; j < capas; j++) glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, ix); glFinish(); }
+            const double ms = (sceKernelGetProcessTimeWide() - a) / 10000.0; if (!capas) vacio = ms; else { snprintf(m, sizeof m, " %s%s %.2f;", im[k], z ? "+mezcla" : "", (ms - vacio) / 10); r += m; if (!z && !k) { snprintf(m, sizeof m, " (vacio %.2f)", vacio); r += m; } }
+        }
+        anota("banco %s, ms por capa de %dx%d:%s | %d MHz", x[0], A, B, r.c_str(), scePowerGetGpuClockFrequency());
     }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glBindTexture(GL_TEXTURE_2D, 0);
 }
 int main() {
     uint32_t fp; __asm__ volatile("vmrs %0, fpscr" : "=r"(fp)); fp &= ~(3u << 24); __asm__ volatile("vmsr fpscr, %0" : : "r"(fp));  // mismos decimales que en PC
@@ -184,7 +228,7 @@ int main() {
     anota("grafica lista: VRAM %.1f MiB, libre %.1f", mib(vglMemTotal(VGL_MEM_VRAM)), mib(vglMemFree(VGL_MEM_VRAM)));
     if (prueba("prueba.txt").find("banco") != std::string::npos) banco();
     if (!paqueteAbre(BASE "/datos.pak")) { anota("ERROR: falta " BASE "/datos.pak (lo crea el convertidor en el PC)"); sceKernelDelayThread(3000000); sceKernelExitProcess(0); }
-    sonidoCuenta = pruebas; sonidoArranca(); alLanzar = excepcion; pintaInicia(960, 544);
+    diarioAparte(); sonidoCuenta = pruebas; sonidoArranca(); alLanzar = excepcion; pintaInicia(960, 544);
     anota("programa basico listo, %.0f ms desde el inicio", ya() / 1000.0);
     entrada_juego(nuevo_arr(&K_string_arr, 0));
     anota("fin en el cuadro %d", cuadro);

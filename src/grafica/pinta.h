@@ -6,6 +6,7 @@
 
 struct PintaCuenta { int tandas, cuadros, lienzos, efectos, subidas; };
 extern PintaCuenta pintaCuenta;
+struct CargaImagenes { int n; int32_t lee, crea; }; extern CargaImagenes cargaImagenes;  // microsegundos
 void pintaInicia(int ancho, int alto);  // tamano real de la pantalla; OpenGL ya debe estar en marcha
 void pintaEmpieza();
 void pintaAcaba();
@@ -40,3 +41,4 @@ int letraAlto(int f);
 void letraMide(int f, const uint16_t *s, int n, int alto, float *m);
 void letraPinta(int l, int f, const uint16_t *s, int n, int alto, float x, float y, uint32_t c, float giro, float ox, float oy, float ex, float ey);
 void pintaVuelca(const std::string &dir);   // pruebas: cada lienzo a PNG; vacio: parar
+extern int pruebaVariantes; void pintaMide(int cuadros, double (*ms)());   // pruebas: tiempo de la grafica por lienzo

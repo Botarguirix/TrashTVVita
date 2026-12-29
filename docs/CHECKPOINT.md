@@ -1,7 +1,17 @@
 # Checkpoint (28-12-2026)
 
-- **Hito 2 🖥️ (Vita3K y PC; nada visto aún en una Vita):** sonido y música, táctil, menús para la Vita, humo rápido y los 73 niveles abiertos uno a uno.
-- **Sonido 🖥️:** se lee el banco original y se mezcla en un hilo del segundo núcleo; otro lee la música de la tarjeta. 200 efectos en memoria (26,4 MiB), 0 lecturas tarde en Vita3K. El coste (0,3–0,9 ms por cuadro) está medido en Vita3K y no vale: hay que medirlo en consola.
+- **Primera prueba en consola ✅ (Vita .75, relojes de fábrica 333/111; falta medir a 500/222):** arranca, menú, partida guardada y armas en el táctil. Se ven bien en captura los niveles 9, 22 y 46.
+  - fps antes → ahora: menú 36 → 60 (52,7 contando el arranque) · nivel 9: 24 → **60 sin perder refrescos** · 22: 25 → 37–40 · 46: 23 → 33 · 13: 26–47 → 42–55. **[GPU-bound]**: núcleos 33/10/2/30 %.
+  - Memoria: VRAM ≤ 96 MiB (el nivel 22 la llena y pasa 25 MiB a la RAM), montón ≤ 41 MiB. Los DXT gastan el doble de lo que pesan (la gráfica los redondea).
+  - Sonido: 0,2–1,6 ms por cuadro, **hasta 2,6 en el nivel 13: no cumple** a 333 MHz (límite 1 ms). Guardar descomprimidos los bucles casi no lo bajó: falta buscar la causa.
+  - Primeros segundos del nivel 46: la lógica sube a 14 ms por leer los fotogramas de las teles; ahora los adelanta un hilo.
+- **Sonido arreglado ✅ (Vita .74, 333/111): por debajo de 1 ms.** Nivel 13: 0,5–0,98 ms (antes 2,3–2,8) · 22: 0,35–0,77 (antes 1,5) · 46: 0,3–0,4. Cómo: los sonidos cortos se descomprimen una sola vez al cargar (92,5 MiB; montón ≤ 112 de 160), mezcla con enteros NEON (en Vita3K idéntica a la sencilla: `banco`) y eco de sala a mitad de frecuencia (misma fuerza y duración, ±0,3 dB). **El usuario aún no lo ha escuchado.**
+- **Vita .74 (es la 67):** ya tiene `datos.pak` en `ux0:data/trashtv` (copiarlo tarda 20 min) y la versión de pruebas. Conexión en WSL: `~/wsl-agent-trashtv74.sh`.
+- **Lo que abarató el dibujo:** `work/atajos/efectos_rapidos.cpp` (privado, deriva del juego) calcula los efectos por franjas en los vértices y sin ramas; luces y mapa de ondas a la mitad de puntos; no se cambia de lienzo hasta pintar algo; dibujos grandes sin tinte con un programa más barato. En PC, mismas posiciones y fotos casi iguales (media 0–1,8 de 255; lo más alto, en la nieve del nivel 13).
+- **Trampas de la consola:** `std::thread` cerraba el juego (usar hilos del sistema) · escribir el registro en cada línea daba tirones de hasta 0,1 s (ahora lo hace un hilo) · `vglMemFree` es lentísimo, no llamarlo por imagen · el agente no vuelve a subir un archivo idéntico: `tools/vita.sh` hace única cada orden.
+- **Medir en consola:** `medir N` (tiempo por lienzo) y `banco` en `prueba.txt`; `tools/vita.sh` dentro de WSL.
+- **Hito 2 🖥️ (Vita3K y PC):** sonido y música, táctil, menús para la Vita, humo rápido y los 73 niveles abiertos uno a uno.
+- **Sonido 🖥️ (historia; las cifras buenas, arriba):** se lee el banco original y se mezcla en un hilo del segundo núcleo; otro lee la música de la tarjeta. 200 efectos en memoria (26,4 MiB), 0 lecturas tarde en Vita3K. El coste (0,3–0,9 ms por cuadro) está medido en Vita3K y no vale: hay que medirlo en consola.
 - **Música al entrar desde el menú:** calla hasta el siguiente cambio de nivel. Así está escrito en el original (`GameplayScreen` llama a `stopMusic` tras cargar). No se ha podido comparar con el juego en marcha: falta XNA en este PC.
 - **Los dos vídeos `.wmv` no se usan:** ningún nivel los crea.
 - **Humo:** era el 85–90 % de la lógica. `work/atajos/humo.cpp` (privado: reescribe código del juego, regla 35; sin él se compila con el humo original) calcula solo lo que se ve; con humo a propósito, la foto es igual (diferencia máxima 1 de 255) en el nivel 9.
@@ -22,5 +32,5 @@
 - **Bordes de colores del nivel 22:** no es un fallo; el original insinúa así «el otro mundo» si se lleva el mando de la tele.
 - **Lección para todos (falta pasarla a `_VitaComun`, que no se puede tocar sin permiso):** en Vita3K, si lo primero que se pinta con vitaGL es la pantalla, los lienzos ya no reciben nada y se pierde lo siguiente. Arreglo: antes de nada, limpiar un lienzo de 16x16 y después las tres limpiezas de pantalla. Probado con `banco`; en consola, sin comprobar.
 - **Privado:** `work/` y `build/` (código leído o traducido, datos y VPK). Los VPK de ahora llevan lógica traducida: no se publican.
-- **Siguiente:** prueba temprana en consola (pedir una Vita).
+- **Siguiente:** subir los fps de los niveles cargados (13 y 46) y medir todo a 500/222 (los sube el usuario) y completar los demás niveles.
 - **Aviso:** poco disco (13–14 GB) y poca memoria libre en el PC cuando compilan otras sesiones: pruebas de dos en dos como mucho, y los tiempos medidos entonces no valen.

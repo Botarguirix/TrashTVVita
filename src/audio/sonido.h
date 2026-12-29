@@ -24,3 +24,4 @@ bool sonidoCarga();                      // un paso: lee un trozo de los efectos
 void mezcla(int16_t *sale, int n);       // n muestras en estereo (hasta 1024)
 struct EstadoSonido { int voces, mezcladas, flujos, tarde, octetos; bool listo; };
 EstadoSonido sonidoEstado();
+float sonidoPrueba(); extern uint32_t sonidoPartes[8];

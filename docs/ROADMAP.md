@@ -2,7 +2,7 @@
 
 ✅ visto en la Vita · 🖥️ solo en PC o Vita3K · ⬜ pendiente. Objetivo: 60 fps fijos a 500/222 MHz.
 
-**Estado (28-12-2026): el juego traducido arranca y se juega en Vita3K con sonido, táctil y guardado. Sin probar en consola.**
+**Estado (28-12-2026): el juego traducido arranca y se juega en Vita3K con sonido, táctil y guardado. En una Vita real arranca y se juega; falta medir a 500/222.**
 
 ## 0. Estudio
 - 🖥️ Copia comprobada y huellas anotadas · 🖥️ Motor, gráficos y sonido medidos · 🖥️ Informe ([VIABILIDAD.md](VIABILIDAD.md))
@@ -21,7 +21,7 @@
 - 🖥️ Los 13 efectos traducidos; vistos solo algunos · ⬜ ver el resto · ⬜ pantalla partida
 - 🖥️ Sonido y música
 - 🖥️ Guardado, opciones y segundo arranque
-- ⬜ **Prueba temprana en consola** de velocidad y memoria
+- 🟨 **Prueba temprana en consola** de velocidad y memoria: hecha a 333/111; falta a 500/222
 
 ## 3. Juego completo (Vita3K)
 - 🖥️ Los 73 niveles abiertos uno a uno en PC · ⬜ completados (solo el primero)
