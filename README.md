@@ -11,13 +11,18 @@ Steam 1.0.0.0, build 534602. La herramienta lo comprueba por huella SHA-256 (`Tr
 En el PC (Windows) hacen falta: PowerShell 7, Git para Windows, Python 3, CMake, Ninja, MSYS2 con g++ (`ucrt64`) y VitaSDK con vitaGL. La herramienta no descarga nada; dice qué falta.
 
 1. Arrastra la carpeta del juego sobre `CONVERTIR.bat` (o ábrelo si está en la ruta habitual de Steam).
-2. En `salida/` quedan `trashtv.vpk`, `datos.pak`, `LEEME.txt` y un zip personal.
+2. En `salida/` (tarda unos minutos) quedan `trashtv.vpk`, `datos.pak`, `LEEME.txt` y un zip personal.
 3. Copia `datos.pak` a `ux0:data/trashtv/` e instala el VPK.
 
 **Mejoras de velocidad:** las del humo y los efectos de pantalla repiten cuentas del juego, así que van cifradas en `atajos.candado`. La llave sale de los archivos de tu copia: la herramienta las abre sola y sin el juego no se pueden leer.
 
 ## En la Vita
-Visto en una consola real a 444/222 (el juego lo pide solo; 500 solo con plugin): menú y niveles 9, 22 y 46 a 60 fps; nivel 13 a 57,5–60. Sonido por debajo de 1 ms. Al entrar en un nivel hay una parada de 1 a 2 s.
+Visto en una consola real a 444/222 (el juego lo pide solo y gasta más batería; 500 solo con plugin). Hace falta HENkaku/Ensō y `libshacccg.suprx`.
+- Los 67 niveles, unos 15 segundos cada uno desde la entrada: la mayoría a 60 fps una vez dentro; unos 13 entre 57,5 y 59,5.
+- Sonido por debajo de 1 ms por cuadro.
+- Al entrar desde el menú, la primera vez hay una parada de casi 2 segundos. Desde el siguiente arranque los dibujos se traen con la barra de carga (arrancar tarda 1 segundo más).
+- El VPK que saca la herramienta usa la vitaGL de tu VitaSDK, así que al arrancar sale su logo, y lleva una burbuja y una portada sencillas, sin arte del juego.
+
 **Sin probar:** completar el juego, dos jugadores (no hay pantalla partida) y una sesión larga.
 
 ## Controles

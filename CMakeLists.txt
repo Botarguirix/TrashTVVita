@@ -7,7 +7,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_CXX_STANDARD 17)
 set(VITA_APP_NAME "Trash TV")
 set(VITA_TITLEID "TRTV00001")
-set(VITA_VERSION "00.01")
+set(VITA_VERSION "01.00")
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
 # build/gen: logica traducida de la copia del usuario. Es privada y nunca se publica.
 file(GLOB GEN CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/build/gen/*.cpp)
